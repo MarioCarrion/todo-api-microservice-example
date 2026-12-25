@@ -1,4 +1,7 @@
-FROM golang:1.27.1-bookworm AS builder
+# Explicitly NOT setting a default value, it is set by Makefile using go.mod
+ARG GO_VERSION
+
+FROM golang:${GO_VERSION}-bookworm AS builder
 
 # Explicitly NOT setting a default value
 ARG TAG

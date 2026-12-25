@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: ./dockerfiles/rest-server.Dockerfile
+      args:
+        GO_VERSION: ${GO_VERSION:?GO_VERSION must be set, use "make docker"}
     ports:
       - 9234:9234
     command: rest-server -env /api/env.example
@@ -23,6 +25,8 @@ services:
   elasticsearch-indexer-common:
     build:
       context: .
+      args:
+        GO_VERSION: ${GO_VERSION:?GO_VERSION must be set, use "make docker"}
     command: elasticsearch-indexer -env /api/env.example
     environment:
       ELASTICSEARCH_URL: http://elasticsearch:9200
