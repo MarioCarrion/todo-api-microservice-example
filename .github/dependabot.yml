@@ -32,6 +32,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # Elasticsearch 8.x and later require replacing the Go client (go-elasticsearch/v7).
+      - dependency-name: "elasticsearch"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore"
   # Github Actions
