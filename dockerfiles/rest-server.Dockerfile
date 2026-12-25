@@ -1,7 +1,7 @@
 # Explicitly NOT setting a default value, it is set by Makefile using go.mod
 ARG GO_VERSION
 
-FROM golang:${GO_VERSION}-bookworm AS builder
+FROM golang:${GO_VERSION}-trixie AS builder
 
 # Explicitly NOT setting a default value
 ARG TAG
@@ -21,7 +21,7 @@ RUN go mod download && \
 
 #-
 
-FROM debian:bookworm-20260918-slim
+FROM debian:trixie-20261218-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
