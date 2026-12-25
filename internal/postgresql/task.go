@@ -132,28 +132,40 @@ func (t *Task) Update(ctx context.Context, id string, params internal.UpdatePara
 		return internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "invalid uuid")
 	}
 
+	// Only the received values are updated, the rest keep their stored values.
 	var (
-		start pgtype.Timestamp
-		due   pgtype.Timestamp
+		description pgtype.Text
+		priority    db.NullPriority
+		start       pgtype.Timestamp
+		due         pgtype.Timestamp
+		done        pgtype.Bool
 	)
 
-	if params.Dates != nil {
-		if params.Dates.Start != nil {
-			start = newTimestamp(params.Dates.Start)
-		}
+	if params.Description != nil {
+		description = pgtype.Text{String: *params.Description, Valid: true}
+	}
 
-		if params.Dates.Due != nil {
-			due = newTimestamp(params.Dates.Due)
-		}
+	if params.Priority != nil {
+		priority = db.NullPriority{Priority: newPriority(params.Priority), Valid: true}
+	}
+
+	if params.Dates != nil {
+		start = newTimestamp(params.Dates.Start)
+		due = newTimestamp(params.Dates.Due)
+	}
+
+	if params.IsDone != nil {
+		done = pgtype.Bool{Bool: *params.IsDone, Valid: true}
 	}
 
 	if _, err := t.q.UpdateTask(ctx, db.UpdateTaskParams{
 		ID:          val,
-		Description: internal.PointerToValue(params.Description),
-		Priority:    newPriority(params.Priority),
+		Description: description,
+		Priority:    priority,
+		UpdateDates: params.Dates != nil,
 		StartDate:   start,
 		DueDate:     due,
-		Done:        internal.PointerToValue(params.IsDone),
+		Done:        done,
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return internal.WrapErrorf(err, internal.ErrorCodeNotFound, "task not found")

@@ -37,6 +37,18 @@ type SearchParams struct {
 	Size        int64
 }
 
+// Validate indicates whether the pagination values are valid or not.
+func (a SearchParams) Validate() error {
+	if err := validation.ValidateStruct(&a,
+		validation.Field(&a.From, validation.Min(0)),
+		validation.Field(&a.Size, validation.Min(0)),
+	); err != nil {
+		return WrapErrorf(err, ErrorCodeInvalidArgument, "validation.Validate")
+	}
+
+	return nil
+}
+
 // IsZero determines whether the search arguments have values or not.
 func (a SearchParams) IsZero() bool {
 	return a.Description == nil &&
@@ -56,4 +68,17 @@ type UpdateParams struct {
 	Priority    *Priority
 	Dates       *Dates
 	IsDone      *bool
+}
+
+// Validate indicates whether the received fields are valid or not, fields not received are not validated.
+func (u UpdateParams) Validate() error {
+	if err := validation.ValidateStruct(&u,
+		validation.Field(&u.Description, validation.NilOrNotEmpty),
+		validation.Field(&u.Priority),
+		validation.Field(&u.Dates),
+	); err != nil {
+		return WrapErrorf(err, ErrorCodeInvalidArgument, "validation.Validate")
+	}
+
+	return nil
 }

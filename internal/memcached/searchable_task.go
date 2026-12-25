@@ -2,7 +2,8 @@ package memcached
 
 import (
 	"context"
-	"errors"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -59,42 +60,43 @@ func (t *SearchableTask) Search(ctx context.Context, args internal.SearchParams)
 
 	var res internal.SearchResults
 
-	if err := getTask(ctx, t.client, key, &res); err != nil {
-		if errors.Is(err, memcache.ErrCacheMiss) {
-			res, err := t.orig.Search(ctx, args)
-			if err != nil {
-				return internal.SearchResults{}, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "orig.Search")
-			}
-
-			setTask(ctx, t.client, key, &res, 25*time.Second)
-
-			return res, nil
-		}
-
-		return internal.SearchResults{}, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "get")
+	// Any cache failure (miss, unavailable server, undecodable value) falls back to the original store,
+	// the cache must never make a search fail.
+	if err := getTask(ctx, t.client, key, &res); err == nil {
+		return res, nil
 	}
+
+	res, err := t.orig.Search(ctx, args)
+	if err != nil {
+		return internal.SearchResults{}, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "orig.Search")
+	}
+
+	setTask(ctx, t.client, key, &res, 25*time.Second)
 
 	return res, nil
 }
 
 func newSearchableKey(args internal.SearchParams) string {
-	var (
-		description string
-		priority    int8
-		isDone      bool
+	// Memcached keys are limited to 250 bytes and can't contain whitespace or control characters, and
+	// descriptions are user input, so the key is a hash of all the search arguments. Unset arguments are
+	// encoded differently than their zero values because they produce different queries.
+	key := fmt.Appendf(nil, "%s_%s_%s_%d_%d",
+		keyPart(args.Description, "%q"),
+		keyPart(args.Priority, "%d"),
+		keyPart(args.IsDone, "%t"),
+		args.From,
+		args.Size,
 	)
 
-	if args.Description != nil {
-		description = *args.Description
+	sum := sha256.Sum256(key)
+
+	return "search_" + hex.EncodeToString(sum[:])
+}
+
+func keyPart[T any](v *T, format string) string {
+	if v == nil {
+		return "-"
 	}
 
-	if args.Priority != nil {
-		priority = int8(*args.Priority)
-	}
-
-	if args.IsDone != nil {
-		isDone = *args.IsDone
-	}
-
-	return fmt.Sprintf("%s_%d_%t_%d_%d", description, priority, isDone, args.From, args.Size)
+	return fmt.Sprintf(format, *v)
 }

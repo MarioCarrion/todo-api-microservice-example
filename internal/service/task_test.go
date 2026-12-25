@@ -477,6 +477,27 @@ func TestTask_By(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "invalid pagination",
+			params: internal.SearchParams{
+				Description: new("test"),
+				From:        -1,
+				Size:        -1,
+			},
+			mockSearch: &mockTaskSearchRepository{
+				searchFn: func(_ context.Context, _ internal.SearchParams) (internal.SearchResults, error) {
+					return internal.SearchResults{}, errors.New("search must not be called")
+				},
+			},
+			verify: func(t *testing.T, _ internal.SearchResults, err error) {
+				t.Helper()
+
+				var ierr *internal.Error
+				if !errors.As(err, &ierr) || ierr.Code() != internal.ErrorCodeInvalidArgument {
+					t.Fatalf("expected invalid argument error, got %v", err)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -516,5 +537,42 @@ func TestNewTask(t *testing.T) {
 				t.Fatal("expected non-nil service")
 			}
 		})
+	}
+}
+
+func TestTask_By_InvalidArgumentsDoNotTripCircuitBreaker(t *testing.T) {
+	t.Parallel()
+
+	var calls int
+
+	search := &mockTaskSearchRepository{
+		searchFn: func(_ context.Context, args internal.SearchParams) (internal.SearchResults, error) {
+			calls++
+
+			// Same as Elasticsearch, which rejects negative values.
+			if args.From < 0 {
+				return internal.SearchResults{}, errors.New("400 bad request")
+			}
+
+			return internal.SearchResults{Total: 1}, nil
+		},
+	}
+
+	svc := service.NewTask(zap.NewNop(), &mockTaskRepository{}, search, &mockTaskMessageBrokerPublisher{})
+
+	// The circuit breaker opens after 3 consecutive failures.
+	for range 5 {
+		if _, err := svc.By(t.Context(), internal.SearchParams{Description: new("test"), From: -1}); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	}
+
+	res, err := svc.By(t.Context(), internal.SearchParams{Description: new("test"), Size: 10})
+	if err != nil {
+		t.Fatalf("expected search to succeed after invalid requests, got %v", err)
+	}
+
+	if res.Total != 1 || calls != 1 {
+		t.Fatalf("expected one call to the store with 1 result, got %d calls and %d results", calls, res.Total)
 	}
 }

@@ -67,6 +67,11 @@ func NewTask(logger *zap.Logger, repo TaskRepository, search TaskSearchRepositor
 
 // By searches Tasks matching the received values.
 func (t *Task) By(ctx context.Context, args internal.SearchParams) (_ internal.SearchResults, err error) {
+	// Validated before using the circuit breaker, invalid arguments are client errors and must not trip it.
+	if err := args.Validate(); err != nil {
+		return internal.SearchResults{}, internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "args.Validate")
+	}
+
 	if !t.cb.Ready() {
 		return internal.SearchResults{}, internal.NewErrorf(internal.ErrorCodeUnknown, "service not available")
 	}
@@ -126,6 +131,10 @@ func (t *Task) ByID(ctx context.Context, id string) (internal.Task, error) {
 
 // Update updates an existing Task in the datastore.
 func (t *Task) Update(ctx context.Context, id string, params internal.UpdateParams) error {
+	if err := params.Validate(); err != nil {
+		return internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "params.Validate")
+	}
+
 	// XXX: We will revisit the number of received arguments in future episodes.
 	if err := t.repo.Update(ctx, id, params); err != nil {
 		return internal.WrapErrorf(err, internal.ErrorCodeUnknown, "repo.Update")

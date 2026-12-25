@@ -187,7 +187,7 @@ func newServer(conf serverConfig) *http.Server {
 
 	svc := service.NewTask(conf.Logger, mrepo, msearch, conf.MessageBroker.Publisher())
 
-	taskHandler := rest.NewTaskHandler(svc)
+	taskHandler := rest.NewTaskHandler(svc, conf.Logger)
 
 	router := http.NewServeMux()
 
