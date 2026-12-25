@@ -221,6 +221,62 @@ func TestTask_Update(t *testing.T) {
 		}
 	})
 
+	t.Run("Update: OK, only received values", func(t *testing.T) {
+		t.Parallel()
+
+		store := postgresql.NewTask(newDB(t))
+
+		now := time.Now().UTC().Truncate(time.Minute)
+
+		originalTask, err := store.Create(t.Context(), internal.CreateParams{
+			Description: "keep me",
+			Priority:    new(internal.PriorityHigh),
+			Dates:       &internal.Dates{Start: &now, Due: &now},
+		})
+		if err != nil {
+			t.Fatalf("expected no error, got %s", err)
+		}
+
+		if err := store.Update(t.Context(), originalTask.ID, internal.UpdateParams{
+			IsDone: new(true),
+		}); err != nil {
+			t.Fatalf("expected no error, got %s", err)
+		}
+
+		actualTask, err := store.Find(t.Context(), originalTask.ID)
+		if err != nil {
+			t.Fatalf("expected no error, got %s", err)
+		}
+
+		originalTask.IsDone = true
+
+		opts := cmp.Comparer(func(x, y time.Time) bool {
+			return x.Unix() == y.Unix()
+		})
+
+		if !cmp.Equal(originalTask, actualTask, opts) {
+			t.Fatalf("expected result does not match: %s", cmp.Diff(originalTask, actualTask, opts))
+		}
+
+		// Received Dates replace both values, clearing the ones not set.
+		if err := store.Update(t.Context(), originalTask.ID, internal.UpdateParams{
+			Dates: &internal.Dates{Due: &now},
+		}); err != nil {
+			t.Fatalf("expected no error, got %s", err)
+		}
+
+		actualTask, err = store.Find(t.Context(), originalTask.ID)
+		if err != nil {
+			t.Fatalf("expected no error, got %s", err)
+		}
+
+		originalTask.Dates = &internal.Dates{Due: &now}
+
+		if !cmp.Equal(originalTask, actualTask, opts) {
+			t.Fatalf("expected result does not match: %s", cmp.Diff(originalTask, actualTask, opts))
+		}
+	})
+
 	t.Run("Update: ERR uuid", func(t *testing.T) {
 		t.Parallel()
 

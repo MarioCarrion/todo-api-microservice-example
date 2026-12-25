@@ -28,12 +28,14 @@ VALUES (
 RETURNING id;
 
 -- name: UpdateTask :one
+-- NULL arguments keep the stored value. Dates are replaced as a pair when "update_dates" is true,
+-- so a NULL date clears it.
 UPDATE tasks SET
-  description = @description,
-  priority    = @priority,
-  start_date  = @start_date,
-  due_date    = @due_date,
-  done        = @done
+  description = COALESCE(sqlc.narg(description), description),
+  priority    = COALESCE(sqlc.narg(priority), priority),
+  start_date  = CASE WHEN @update_dates::boolean THEN sqlc.narg(start_date) ELSE start_date END,
+  due_date    = CASE WHEN @update_dates::boolean THEN sqlc.narg(due_date) ELSE due_date END,
+  done        = COALESCE(sqlc.narg(done), done)
 WHERE id = @id
 RETURNING id AS res;
 

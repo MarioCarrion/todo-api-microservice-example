@@ -40,6 +40,22 @@ func TestWrapErrorf(t *testing.T) {
 			expectedCode: internal.ErrorCodeInvalidArgument,
 		},
 		{
+			name:         "wrap with unknown code keeps the wrapped code",
+			orig:         internal.NewErrorf(internal.ErrorCodeNotFound, "not found"),
+			code:         internal.ErrorCodeUnknown,
+			format:       "find",
+			expectedMsg:  "find: not found",
+			expectedCode: internal.ErrorCodeNotFound,
+		},
+		{
+			name:         "wrap with explicit code overrides the wrapped code",
+			orig:         internal.NewErrorf(internal.ErrorCodeNotFound, "not found"),
+			code:         internal.ErrorCodeInvalidArgument,
+			format:       "find",
+			expectedMsg:  "find: not found",
+			expectedCode: internal.ErrorCodeInvalidArgument,
+		},
+		{
 			name:         "wrap nil error",
 			orig:         nil,
 			code:         internal.ErrorCodeUnknown,

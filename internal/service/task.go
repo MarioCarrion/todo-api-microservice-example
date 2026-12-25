@@ -126,6 +126,10 @@ func (t *Task) ByID(ctx context.Context, id string) (internal.Task, error) {
 
 // Update updates an existing Task in the datastore.
 func (t *Task) Update(ctx context.Context, id string, params internal.UpdateParams) error {
+	if err := params.Validate(); err != nil {
+		return internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "params.Validate")
+	}
+
 	// XXX: We will revisit the number of received arguments in future episodes.
 	if err := t.repo.Update(ctx, id, params); err != nil {
 		return internal.WrapErrorf(err, internal.ErrorCodeUnknown, "repo.Update")

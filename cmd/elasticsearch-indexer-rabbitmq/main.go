@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/gob"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -167,42 +168,22 @@ func (s *Server) ListenAndServe() error {
 		for msg := range msgs {
 			s.logger.Info("Received message: " + msg.RoutingKey)
 
-			var nack bool
-
 			// XXX: Instrumentation to be added in a future episode
 
-			// XXX: We will revisit defining these topics in a better way in future episodes
-			switch msg.RoutingKey {
-			case rabbitmq.TaskCreatedMessageType, rabbitmq.TaskUpdatedMessageType:
-				task, err := decodeTask(msg.Body)
-				if err != nil {
-					return
-				}
-
-				if err := s.task.Index(context.Background(), task); err != nil {
-					nack = true
-				}
-			case rabbitmq.TaskDeletedMessageType:
-				id, err := decodeID(msg.Body)
-				if err != nil {
-					return
-				}
-
-				if err := s.task.Delete(context.Background(), id); err != nil {
-					nack = true
-				}
-			default:
-				nack = true
-			}
-
-			if nack {
-				s.logger.Info("NAcking :(")
-
-				_ = msg.Nack(false, nack)
-			} else {
+			switch err := s.handle(msg.RoutingKey, msg.Body); {
+			case err == nil:
 				s.logger.Info("Acking :)")
 
 				_ = msg.Ack(false)
+			case isPermanent(err):
+				// Requeuing a message that can never be processed would redeliver it forever.
+				s.logger.Info("Discarding message", zap.Error(err))
+
+				_ = msg.Nack(false, false)
+			default:
+				s.logger.Info("NAcking :(", zap.Error(err))
+
+				_ = msg.Nack(false, true)
 			}
 		}
 
@@ -228,6 +209,42 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// handle processes a message, errors with code ErrorCodeInvalidArgument indicate the message will fail every
+// time it is processed and must not be requeued.
+func (s *Server) handle(routingKey string, body []byte) error {
+	// XXX: We will revisit defining these topics in a better way in future episodes
+	switch routingKey {
+	case rabbitmq.TaskCreatedMessageType, rabbitmq.TaskUpdatedMessageType:
+		task, err := decodeTask(body)
+		if err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeInvalidArgument, "decodeTask")
+		}
+
+		if err := s.task.Index(context.Background(), task); err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Index")
+		}
+	case rabbitmq.TaskDeletedMessageType:
+		id, err := decodeID(body)
+		if err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeInvalidArgument, "decodeID")
+		}
+
+		if err := s.task.Delete(context.Background(), id); err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Delete")
+		}
+	default:
+		return internaldomain.NewErrorf(internaldomain.ErrorCodeInvalidArgument, "unknown routing key %q", routingKey)
+	}
+
+	return nil
+}
+
+func isPermanent(err error) bool {
+	ierr, ok := errors.AsType[*internaldomain.Error](err)
+
+	return ok && ierr.Code() == internaldomain.ErrorCodeInvalidArgument
 }
 
 func decodeTask(b []byte) (internaldomain.Task, error) {

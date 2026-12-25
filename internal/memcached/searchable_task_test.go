@@ -1,6 +1,7 @@
 package memcached_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -107,7 +108,6 @@ func TestSearchableTask_All(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Failed to search tasks: %v", err)
 				}
-				// return fmt.Sprintf("%s_%d_%t_%d_%d", description, priority, isDone, args.From, args.Size)
 
 				if count := store.SearchCallCount(); count != 1 {
 					t.Errorf("Expected store.Search to be called once, got %d", count)
@@ -126,6 +126,69 @@ func TestSearchableTask_All(t *testing.T) {
 
 				if diff := cmp.Diff(got, expected); diff != "" {
 					t.Fatalf("Found tasks are not the same as the mocked one: %s", diff)
+				}
+			},
+		},
+		{
+			name: "Search: description with whitespace",
+			setUpMockStore: func() *memcachedtesting.FakeSearchableTaskStore {
+				mock := &memcachedtesting.FakeSearchableTaskStore{}
+
+				mock.SearchReturns(internal.SearchResults{Tasks: []internal.Task{{ID: "test-456"}}, Total: 1}, nil)
+
+				return mock
+			},
+			callAndVerify: func(t *testing.T, task *memcachedtask.SearchableTask, store *memcachedtesting.FakeSearchableTaskStore) {
+				t.Helper()
+
+				args := internal.SearchParams{
+					Description: new("buy milk\tand " + strings.Repeat("x", 300)),
+					Size:        10,
+				}
+
+				for range 2 {
+					got, err := task.Search(t.Context(), args)
+					if err != nil {
+						t.Fatalf("Failed to search tasks: %v", err)
+					}
+
+					if got.Total != 1 {
+						t.Fatalf("expected 1 result, got %d", got.Total)
+					}
+				}
+
+				// The second call must be served from the cache, which proves the key is valid.
+				if count := store.SearchCallCount(); count != 1 {
+					t.Errorf("Expected store.Search to be called once, got %d", count)
+				}
+			},
+		},
+		{
+			name: "Search: unset and zero values use different keys",
+			setUpMockStore: func() *memcachedtesting.FakeSearchableTaskStore {
+				mock := &memcachedtesting.FakeSearchableTaskStore{}
+
+				mock.SearchReturns(internal.SearchResults{}, nil)
+
+				return mock
+			},
+			callAndVerify: func(t *testing.T, task *memcachedtask.SearchableTask, store *memcachedtesting.FakeSearchableTaskStore) {
+				t.Helper()
+
+				description := new("unset-vs-zero")
+
+				for _, args := range []internal.SearchParams{
+					{Description: description, Size: 1},
+					{Description: description, Size: 1, IsDone: new(false)},
+					{Description: description, Size: 1, Priority: new(internal.PriorityNone)},
+				} {
+					if _, err := task.Search(t.Context(), args); err != nil {
+						t.Fatalf("Failed to search tasks: %v", err)
+					}
+				}
+
+				if count := store.SearchCallCount(); count != 3 {
+					t.Errorf("Expected store.Search to be called 3 times, got %d", count)
 				}
 			},
 		},

@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -21,8 +22,15 @@ const (
 	ErrorCodeInvalidArgument
 )
 
-// WrapErrorf returns a wrapped error.
+// WrapErrorf returns a wrapped error. When code is ErrorCodeUnknown and orig wraps an *Error, the code of
+// that error is kept, so wrapping in upper layers does not hide why the error happened.
 func WrapErrorf(orig error, code ErrorCode, format string, a ...any) error {
+	if code == ErrorCodeUnknown {
+		if ierr, ok := errors.AsType[*Error](orig); ok {
+			code = ierr.code
+		}
+	}
+
 	return &Error{
 		code: code,
 		orig: orig,

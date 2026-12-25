@@ -57,3 +57,16 @@ type UpdateParams struct {
 	Dates       *Dates
 	IsDone      *bool
 }
+
+// Validate indicates whether the received fields are valid or not, fields not received are not validated.
+func (u UpdateParams) Validate() error {
+	if err := validation.ValidateStruct(&u,
+		validation.Field(&u.Description, validation.NilOrNotEmpty),
+		validation.Field(&u.Priority),
+		validation.Field(&u.Dates),
+	); err != nil {
+		return WrapErrorf(err, ErrorCodeInvalidArgument, "validation.Validate")
+	}
+
+	return nil
+}

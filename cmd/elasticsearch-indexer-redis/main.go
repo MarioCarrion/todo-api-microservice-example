@@ -75,6 +75,15 @@ func run(env string) (<-chan error, error) {
 		done:   make(chan struct{}),
 	}
 
+	// Subscribing before handling signals guarantees "srv.pubsub" is set when "Shutdown" runs.
+	logger.Info("Listening and serving")
+
+	if err := srv.ListenAndServe(); err != nil {
+		_ = rdb.Close()
+
+		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "srv.ListenAndServe")
+	}
+
 	errC := make(chan error, 1)
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -105,14 +114,6 @@ func run(env string) (<-chan error, error) {
 		logger.Info("Shutdown completed")
 	}()
 
-	go func() {
-		logger.Info("Listening and serving")
-
-		if err := srv.ListenAndServe(); err != nil {
-			errC <- err
-		}
-	}()
-
 	return errC, nil
 }
 
@@ -124,7 +125,8 @@ type Server struct {
 	done   chan struct{}
 }
 
-// ListenAndServe ...
+// ListenAndServe subscribes to the task channels and starts consuming messages in a new goroutine, it returns
+// once the subscription is confirmed. The goroutine exits after Shutdown closes the subscription.
 func (s *Server) ListenAndServe() error {
 	pubsub := s.rdb.PSubscribe(context.Background(), redistask.ChannelsWildcard)
 
@@ -156,6 +158,8 @@ func (s *Server) ListenAndServe() error {
 
 				if err := s.task.Index(context.Background(), task); err != nil {
 					s.logger.Info("Couldn't index task", zap.Error(err))
+
+					continue
 				}
 
 				s.logger.Info("Record saved")
@@ -170,6 +174,8 @@ func (s *Server) ListenAndServe() error {
 
 				if err := s.task.Delete(context.Background(), id); err != nil {
 					s.logger.Info("Couldn't delete task", zap.Error(err))
+
+					continue
 				}
 
 				s.logger.Info("Record deleted")

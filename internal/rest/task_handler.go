@@ -2,8 +2,11 @@ package rest
 
 import (
 	"context"
+	"errors"
+	"net/http"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
@@ -21,15 +24,17 @@ type TaskService interface {
 	Update(ctx context.Context, id string, args internal.UpdateParams) error
 }
 
-// TaskHandler ...
+// TaskHandler implements the REST API for Tasks.
 type TaskHandler struct {
-	svc TaskService
+	svc    TaskService
+	logger *zap.Logger
 }
 
-// NewTaskHandler ...
-func NewTaskHandler(svc TaskService) *TaskHandler {
+// NewTaskHandler instantiates the REST API for Tasks, logger is used for errors not returned to clients.
+func NewTaskHandler(svc TaskService, logger *zap.Logger) *TaskHandler {
 	return &TaskHandler{
-		svc: svc,
+		svc:    svc,
+		logger: logger,
 	}
 }
 
@@ -49,19 +54,17 @@ func (t *TaskHandler) CreateTask(ctx context.Context, req CreateTaskRequestObjec
 		Priority:    priority,
 		Dates:       dates,
 	})
-
-	// TODO: determine if this is a validation error or a different kind of error, and use "CreateTask400JSONResponse"
 	if err != nil {
-		return CreateTask500JSONResponse{ //nolint: nilerr
-			Error: err.Error(),
-		}, nil
+		if errorCode(err) == internal.ErrorCodeInvalidArgument {
+			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+		}
+
+		return CreateTask500JSONResponse{Error: t.internalError("CreateTask", err)}, nil
 	}
 
 	id, err := uuid.Parse(task.ID)
 	if err != nil {
-		return CreateTask500JSONResponse{ //nolint: nilerr
-			Error: err.Error(),
-		}, nil
+		return CreateTask500JSONResponse{Error: t.internalError("CreateTask: uuid.Parse", err)}, nil
 	}
 
 	resp := CreateTask201JSONResponse{
@@ -84,42 +87,38 @@ func (t *TaskHandler) CreateTask(ctx context.Context, req CreateTaskRequestObjec
 
 func (t *TaskHandler) DeleteTask(ctx context.Context, request DeleteTaskRequestObject) (DeleteTaskResponseObject, error) {
 	if err := t.svc.Delete(ctx, request.Id.String()); err != nil {
-		resp := DeleteTask500JSONResponse{
-			Error: err.Error(),
+		if errorCode(err) == internal.ErrorCodeNotFound {
+			return DeleteTask404Response{}, nil
 		}
 
-		return resp, nil //nolint: nilerr
+		return DeleteTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("DeleteTask", err)}}, nil
 	}
-
-	// TODO: Consider "DeleteTask404Response"
 
 	return DeleteTask200Response{}, nil
 }
 
 func (t *TaskHandler) ReadTask(ctx context.Context, request ReadTaskRequestObject) (ReadTaskResponseObject, error) {
 	task, err := t.svc.ByID(ctx, request.Id.String())
-	// TODO: determine if this is a validation error or a different kind of error, and use "CreateTask400JSONResponse"
 	if err != nil {
-		resp := ReadTask500JSONResponse{
-			Error: err.Error(),
+		if errorCode(err) == internal.ErrorCodeNotFound {
+			return ReadTask404Response{}, nil
 		}
 
-		return resp, nil //nolint: nilerr
+		return ReadTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("ReadTask", err)}}, nil
 	}
 
 	id, err := uuid.Parse(task.ID)
 	if err != nil {
-		return ReadTask500JSONResponse{ //nolint: nilerr
-			Error: err.Error(),
-		}, nil
+		return ReadTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("ReadTask: uuid.Parse", err)}}, nil
 	}
 
-	resp := ReadTask200JSONResponse{
+	resp := ReadTask200JSONResponse{ReadTasksResponseJSONResponse{
 		Task: &Task{
 			ID:          id,
 			Description: task.Description,
+			IsDone:      &task.IsDone,
 		},
-	}
+	}}
 
 	if task.Dates != nil {
 		resp.Task.Dates = new(newDates(*task.Dates))
@@ -149,8 +148,16 @@ func (t *TaskHandler) UpdateTask(ctx context.Context, req UpdateTaskRequestObjec
 		Dates:       dates,
 		IsDone:      req.Body.IsDone,
 	}); err != nil {
-		// TODO: determine if this is a validation error or a different kind of error, and use "CreateTask400JSONResponse"
-		return UpdateTask500JSONResponse{Error: err.Error()}, nil //nolint: nilerr
+		code := errorCode(err)
+		if code == internal.ErrorCodeInvalidArgument {
+			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+		}
+
+		if code == internal.ErrorCodeNotFound {
+			return UpdateTask404Response{}, nil
+		}
+
+		return UpdateTask500JSONResponse{Error: t.internalError("UpdateTask", err)}, nil
 	}
 
 	return UpdateTask200Response{}, nil
@@ -170,11 +177,12 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 		From:        req.Body.From,
 		Size:        req.Body.Size,
 	})
-	// TODO: determine if this is a validation error or a different kind of error, and use "CreateTask400JSONResponse"
 	if err != nil {
-		return SearchTask500JSONResponse{ //nolint: nilerr
-			Error: err.Error(),
-		}, nil
+		if errorCode(err) == internal.ErrorCodeInvalidArgument {
+			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+		}
+
+		return SearchTask500JSONResponse{Error: t.internalError("SearchTask", err)}, nil
 	}
 
 	tasks := make([]Task, len(res.Tasks))
@@ -182,9 +190,7 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	for i, task := range res.Tasks { //nolint: varnamelen
 		id, err := uuid.Parse(task.ID)
 		if err != nil {
-			return SearchTask500JSONResponse{ //nolint: nilerr
-				Error: err.Error(),
-			}, nil
+			return SearchTask500JSONResponse{Error: t.internalError("SearchTask: uuid.Parse", err)}, nil
 		}
 
 		tasks[i].ID = id
@@ -206,4 +212,20 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	}
 
 	return resp, nil
+}
+
+// errorCode returns the code of the internal.Error in err, or internal.ErrorCodeUnknown.
+func errorCode(err error) internal.ErrorCode {
+	if ierr, ok := errors.AsType[*internal.Error](err); ok {
+		return ierr.Code()
+	}
+
+	return internal.ErrorCodeUnknown
+}
+
+// internalError logs err and returns the message sent to clients, internal details are not exposed.
+func (t *TaskHandler) internalError(operation string, err error) string {
+	t.logger.Error(operation, zap.Error(err))
+
+	return http.StatusText(http.StatusInternalServerError)
 }

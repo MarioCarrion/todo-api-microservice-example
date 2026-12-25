@@ -3,6 +3,7 @@ package internal_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 
@@ -103,6 +104,66 @@ func TestSearchParams_IsZero(t *testing.T) {
 
 			if actual := tt.input.IsZero(); actual != tt.output {
 				t.Fatalf("expected %t, got %t", tt.output, actual)
+			}
+		})
+	}
+}
+
+func TestUpdateParams_Validate(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	before := now.Add(-time.Hour)
+
+	tests := []struct {
+		name    string
+		input   internal.UpdateParams
+		withErr bool
+	}{
+		{
+			"OK: nothing received",
+			internal.UpdateParams{},
+			false,
+		},
+		{
+			"OK: all values",
+			internal.UpdateParams{
+				Description: new("Description"),
+				Priority:    new(internal.PriorityLow),
+				Dates:       &internal.Dates{Start: &before, Due: &now},
+				IsDone:      new(true),
+			},
+			false,
+		},
+		{
+			"ERR: empty description",
+			internal.UpdateParams{Description: new("")},
+			true,
+		},
+		{
+			"ERR: unknown priority",
+			internal.UpdateParams{Priority: new(internal.Priority(-1))},
+			true,
+		},
+		{
+			"ERR: start after due",
+			internal.UpdateParams{Dates: &internal.Dates{Start: &now, Due: &before}},
+			true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			actualErr := tt.input.Validate()
+			if (actualErr != nil) != tt.withErr {
+				t.Fatalf("expected error %t, got %v", tt.withErr, actualErr)
+			}
+
+			var ierr *internal.Error
+			if tt.withErr && (!errors.As(actualErr, &ierr) || ierr.Code() != internal.ErrorCodeInvalidArgument) {
+				t.Fatalf("expected %T error with invalid argument code, got %T", ierr, actualErr)
 			}
 		})
 	}
