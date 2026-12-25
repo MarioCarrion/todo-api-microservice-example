@@ -35,7 +35,9 @@ services:
       VAULT_DEV_ROOT_TOKEN_ID: myroot
   elasticsearch:
     # Make sure the docker image listed here matches the one used in `internal/elasticsearch/task_test.go`.
-    image: elasticsearch:9.6.0
+    # Pinned to 7.x to match the Go client (go-elasticsearch/v7), 8.x and later enable TLS and authentication
+    # by default and require a newer client.
+    image: elasticsearch:7.17.28
     ports:
       - 9200:9200
       - 9300:9300
