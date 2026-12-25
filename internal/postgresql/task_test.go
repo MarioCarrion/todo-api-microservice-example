@@ -312,7 +312,7 @@ func newDB(tb testing.TB) *pgxpool.Pool {
 	//- Run container and verify it works as expected
 
 	container, err := tpostgres.Run(tb.Context(),
-		"postgres:17.4-bookworm",
+		"postgres:18.6-trixie",
 		tpostgres.WithDatabase(dbName),
 		tpostgres.WithUsername(username),
 		tpostgres.WithPassword(password),

@@ -22,7 +22,7 @@ import (
 
 const (
 	// dockerImage must match the docker image listed in `compose.rabbitmq.yml`.
-	dockerImage = "rabbitmq:3.13.7-management-alpine"
+	dockerImage = "rabbitmq:4.4.2-management-alpine"
 
 	rabbitMQConsumerName = "test-rabbitmq-consumer"
 )
