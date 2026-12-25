@@ -1,3 +1,7 @@
+# Go version used by Docker images, go.mod is the single source of truth.
+GO_VERSION ?= $(shell go mod edit -json | awk -F'"' '/"Go":/ {print $$4}')
+export GO_VERSION
+
 .PHONY: all
 all: lint test
 
