@@ -168,3 +168,34 @@ func TestUpdateParams_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchParams_Validate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		input   internal.SearchParams
+		withErr bool
+	}{
+		{"OK: zero values", internal.SearchParams{}, false},
+		{"OK: positive values", internal.SearchParams{From: 10, Size: 20}, false},
+		{"ERR: negative from", internal.SearchParams{From: -1, Size: 10}, true},
+		{"ERR: negative size", internal.SearchParams{Size: -1}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			actualErr := tt.input.Validate()
+			if (actualErr != nil) != tt.withErr {
+				t.Fatalf("expected error %t, got %v", tt.withErr, actualErr)
+			}
+
+			var ierr *internal.Error
+			if tt.withErr && (!errors.As(actualErr, &ierr) || ierr.Code() != internal.ErrorCodeInvalidArgument) {
+				t.Fatalf("expected %T error with invalid argument code, got %T", ierr, actualErr)
+			}
+		})
+	}
+}

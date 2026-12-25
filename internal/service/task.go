@@ -67,6 +67,11 @@ func NewTask(logger *zap.Logger, repo TaskRepository, search TaskSearchRepositor
 
 // By searches Tasks matching the received values.
 func (t *Task) By(ctx context.Context, args internal.SearchParams) (_ internal.SearchResults, err error) {
+	// Validated before using the circuit breaker, invalid arguments are client errors and must not trip it.
+	if err := args.Validate(); err != nil {
+		return internal.SearchResults{}, internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "args.Validate")
+	}
+
 	if !t.cb.Ready() {
 		return internal.SearchResults{}, internal.NewErrorf(internal.ErrorCodeUnknown, "service not available")
 	}
