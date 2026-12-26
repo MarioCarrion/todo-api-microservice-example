@@ -3,6 +3,8 @@
 package main
 
 import (
+	"go.uber.org/zap"
+
 	cmdinternal "github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/envvar"
@@ -17,7 +19,7 @@ type RabbitMQMessageBroker struct {
 }
 
 // NewMessageBrokerPublisher initializes a new RabbitMQ Broker.
-func NewMessageBrokerPublisher(conf *envvar.Configuration) (MessageBrokerPublisher, error) { //nolint: ireturn
+func NewMessageBrokerPublisher(conf *envvar.Configuration, _ *zap.Logger) (MessageBrokerPublisher, error) { //nolint: ireturn
 	client, err := cmdinternal.NewRabbitMQ(conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "internal.NewRabbitMQ")

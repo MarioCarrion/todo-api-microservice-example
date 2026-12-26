@@ -7,6 +7,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -32,6 +33,14 @@ import (
 
 //go:embed static
 var content embed.FS
+
+const (
+	// shutdownTimeout is the longest shutdown waits for the requests still running, and poolCloseTimeout for the
+	// database pool to close afterwards. With flushTimeout they must be shorter than the time the process is given
+	// to stop ("stop_grace_period" in compose.common.yml), so the message broker is always flushed.
+	shutdownTimeout  = 5 * time.Second
+	poolCloseTimeout = 2 * time.Second
+)
 
 // MessageBrokerPublisher represents the type that indicates the different Message Brokers supported.
 type MessageBrokerPublisher interface {
@@ -90,7 +99,7 @@ func run(env, address string) (<-chan error, error) {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewMemcached")
 	}
 
-	msgBroker, err := NewMessageBrokerPublisher(conf)
+	msgBroker, err := NewMessageBrokerPublisher(conf, logger)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "NewMessageBroker")
 	}
@@ -120,6 +129,12 @@ func run(env, address string) (<-chan error, error) {
 		MessageBroker: msgBroker,
 	})
 
+	// Every request context derives from requestsCtx, canceling it stops the requests still running when Shutdown
+	// times out. The write timeout doesn't stop a handler, for example one waiting on the database.
+	requestsCtx, cancelRequests := context.WithCancel(context.Background())
+
+	srv.BaseContext = func(net.Listener) context.Context { return requestsCtx }
+
 	errC := make(chan error, 1)
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -132,15 +147,9 @@ func run(env, address string) (<-chan error, error) {
 
 		logger.Info("Shutdown signal received")
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 
 		defer func() {
-			_ = logger.Sync()
-
-			pool.Close()
-			srv.Close()
-			_ = msgBroker.Close()
-
 			stop()
 			cancel()
 			close(errC)
@@ -148,11 +157,32 @@ func run(env, address string) (<-chan error, error) {
 
 		srv.SetKeepAlivesEnabled(false)
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
-			errC <- err
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
+		shutdownErr := srv.Shutdown(ctxTimeout) //nolint: contextcheck
+
+		// Stops the requests still running, so they are done publishing before the producer is closed.
+		cancelRequests()
+		srv.Close()
+
+		if err := closePool(pool); err != nil {
+			logger.Error("Closing database pool", zap.Error(err))
 		}
 
-		logger.Info("Shutdown completed")
+		// Logged instead of sent to errC, which is for the Shutdown error.
+		if err := msgBroker.Close(); err != nil {
+			logger.Error("Closing message broker", zap.Error(err))
+		}
+
+		if shutdownErr == nil {
+			logger.Info("Shutdown completed")
+		}
+
+		// Synced last so everything logged during shutdown is written.
+		_ = logger.Sync()
+
+		if shutdownErr != nil {
+			errC <- shutdownErr
+		}
 	}()
 
 	go func() {
@@ -235,5 +265,27 @@ func newServer(conf serverConfig) *http.Server {
 		ReadHeaderTimeout: 1 * time.Second,
 		WriteTimeout:      1 * time.Second,
 		IdleTimeout:       1 * time.Second,
+	}
+}
+
+// closePool closes the pool, waiting at most poolCloseTimeout. Closing waits for the connections to be cleaned up,
+// for one used by a canceled query that can take as long as the database takes to respond. The limit makes sure
+// the message broker is still flushed before the process is given to stop runs out.
+func closePool(pool *pgxpool.Pool) error {
+	doneC := make(chan struct{})
+
+	go func() {
+		pool.Close()
+		close(doneC)
+	}()
+
+	timer := time.NewTimer(poolCloseTimeout)
+	defer timer.Stop()
+
+	select {
+	case <-doneC:
+		return nil
+	case <-timer.C:
+		return internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "pool.Close: timed out after %s", poolCloseTimeout)
 	}
 }

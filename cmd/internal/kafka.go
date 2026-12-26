@@ -17,7 +17,7 @@ type KafkaProducer struct {
 func NewKafkaProducer(conf *envvar.Configuration) (*KafkaProducer, error) {
 	host, topic, err := newKafkaConfig(conf)
 	if err != nil {
-		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "newKafkaConfig")
+		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "newKafkaConfig")
 	}
 
 	config := kafka.ConfigMap{
@@ -26,7 +26,7 @@ func NewKafkaProducer(conf *envvar.Configuration) (*KafkaProducer, error) {
 
 	client, err := kafka.NewProducer(&config)
 	if err != nil {
-		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "kafka.NewProducer")
+		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "kafka.NewProducer")
 	}
 
 	return &KafkaProducer{

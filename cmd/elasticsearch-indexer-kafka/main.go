@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -84,23 +85,46 @@ func run(env string) (<-chan error, error) {
 		syscall.SIGQUIT)
 
 	go func() {
-		<-ctx.Done()
+		// The consumer stops by itself when it can't continue, because it would skip a message or after a fatal
+		// consumer error. The process then exits with an error so it can be restarted from the last committed offset.
+		select {
+		case <-ctx.Done():
+			logger.Info("Shutdown signal received")
+		case <-srv.doneC:
+			logger.Error("Consumer stopped")
+		}
 
-		logger.Info("Shutdown signal received")
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// The error is sent to errC only after the logger is synced, main exits as soon as it receives one.
+		var err error
 
 		defer func() {
 			_ = logger.Sync()
-			_ = kafka.Consumer.Unsubscribe()
+
+			if err != nil {
+				errC <- err
+			}
 
 			stop()
 			cancel()
 			close(errC)
 		}()
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
-			errC <- err
+		err = srv.Shutdown(ctxTimeout) //nolint: contextcheck
+
+		// The consumer must not be closed while polling, it's only closed once the consuming goroutine exits. That
+		// includes when it stopped by itself with an error, so it still leaves the consumer group cleanly.
+		select {
+		case <-srv.doneC:
+		default:
+			return
+		}
+
+		logger.Info("Closing Kafka consumer")
+
+		if err = errors.Join(err, closeConsumer(kafka.Consumer)); err != nil {
+			return
 		}
 
 		logger.Info("Shutdown completed")
@@ -115,87 +139,183 @@ func run(env string) (<-chan error, error) {
 	return errC, nil
 }
 
+const (
+	// pollTimeout is how long each poll waits for a message.
+	pollTimeout = 150 * time.Millisecond
+
+	// retryBackoff is how long to wait before processing a failed message again.
+	retryBackoff = time.Second
+
+	// consumerStopTimeout is the longest shutdown waits for the consuming goroutine to stop, and
+	// consumerCloseTimeout for the consumer to close afterwards. Together they must be shorter than the time the
+	// process is given to stop ("stop_grace_period" in compose.common.yml), so a hang is logged as a timeout
+	// instead of the process being killed.
+	consumerStopTimeout  = 4 * time.Second
+	consumerCloseTimeout = 5 * time.Second
+)
+
+// Server indexes the tasks received from Kafka.
 type Server struct {
 	logger *zap.Logger
 	kafka  *internal.KafkaConsumer
 	task   *elasticsearch.Task
 	doneC  chan struct{}
 	closeC chan struct{}
+	err    error // set by the consuming goroutine before closing doneC
 }
 
-// ListenAndServe ...
+// ListenAndServe starts consuming messages in a new goroutine. The goroutine exits after Shutdown is called, or
+// by itself when consuming fails, and closes doneC when it does.
 func (s *Server) ListenAndServe() {
-	commit := func(msg *kafka.Message) {
-		if _, err := s.kafka.Consumer.CommitMessage(msg); err != nil {
-			s.logger.Error("commit failed", zap.Error(err))
-		}
-	}
-
 	go func() {
-		run := true
+		defer close(s.doneC)
 
-		for run {
-			select {
-			case <-s.closeC:
-				run = false
-
-				break
-			default:
-				msg, ok := s.kafka.Consumer.Poll(150).(*kafka.Message)
-				if !ok {
-					continue
-				}
-
-				var evt struct {
-					Type  string
-					Value internaldomain.Task
-				}
-
-				if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
-					s.logger.Info("Ignoring message, invalid", zap.Error(err))
-					commit(msg)
-
-					continue
-				}
-
-				ok = false
-
-				switch evt.Type {
-				case internalkafka.TaskUpdatedMessageType, internalkafka.TaskCreatedMessageType:
-					if err := s.task.Index(context.Background(), evt.Value); err == nil {
-						ok = true
-					}
-				case internalkafka.TaskDeletedMessageType:
-					if err := s.task.Delete(context.Background(), evt.Value.ID); err == nil {
-						ok = true
-					}
-				}
-
-				if ok {
-					s.logger.Info("Consumed", zap.String("type", evt.Type))
-					commit(msg)
-				}
-			}
-		}
+		s.err = s.consume()
 
 		s.logger.Info("No more messages to consume. Exiting.")
-
-		s.doneC <- struct{}{}
 	}()
 }
 
-// Shutdown ...
+// Shutdown stops consuming messages and waits for the consuming goroutine to exit, it returns the error that
+// stopped the goroutine, if any.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down server")
 
 	close(s.closeC)
 
+	select {
+	case <-ctx.Done():
+		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "consumer did not stop in time")
+	case <-s.doneC:
+		if s.err != nil {
+			return internaldomain.WrapErrorf(s.err, internaldomain.ErrorCodeUnknown, "consume")
+		}
+
+		return nil
+	}
+}
+
+// consume processes messages until Shutdown is called. It returns an error when it can't continue: when it would
+// skip a message or after a fatal consumer error.
+func (s *Server) consume() error {
 	for {
 		select {
-		case <-ctx.Done():
-			return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
-		case <-s.doneC:
+		case <-s.closeC:
 			return nil
+		default:
 		}
+
+		switch evt := s.kafka.Consumer.Poll(int(pollTimeout.Milliseconds())).(type) {
+		case *kafka.Message:
+			if err := s.handle(evt); err != nil {
+				s.logger.Error("Couldn't process message, retrying", zap.Error(err))
+
+				if err := s.retry(evt); err != nil {
+					return err
+				}
+
+				continue
+			}
+
+			if _, err := s.kafka.Consumer.CommitMessage(evt); err != nil {
+				s.logger.Error("commit failed", zap.Error(err))
+			}
+		case kafka.Error:
+			// librdkafka recovers from non-fatal errors by itself, after a fatal one the consumer can't be used.
+			if evt.IsFatal() {
+				return internaldomain.WrapErrorf(evt, internaldomain.ErrorCodeUnknown, "fatal Kafka consumer error")
+			}
+
+			s.logger.Error("Kafka consumer error", zap.Error(evt))
+		}
+	}
+}
+
+// handle processes a message. Messages that can never be processed, invalid ones or ones Elasticsearch rejects,
+// are logged and return nil so they are committed, an error means the message must be processed again.
+func (s *Server) handle(msg *kafka.Message) error {
+	var evt struct {
+		Type  string
+		Value internaldomain.Task
+	}
+
+	if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
+		s.logger.Info("Ignoring message, invalid", zap.Error(err))
+
+		return nil
+	}
+
+	var err error
+
+	switch evt.Type {
+	case internalkafka.TaskUpdatedMessageType, internalkafka.TaskCreatedMessageType:
+		err = s.task.Index(context.Background(), evt.Value)
+	case internalkafka.TaskDeletedMessageType:
+		err = s.task.Delete(context.Background(), evt.Value.ID)
+	default:
+		s.logger.Info("Ignoring message, unknown type", zap.String("type", evt.Type))
+
+		return nil
+	}
+
+	if ierr, ok := errors.AsType[*internaldomain.Error](err); ok && ierr.Code() == internaldomain.ErrorCodeInvalidArgument {
+		s.logger.Error("Ignoring message, rejected by Elasticsearch", zap.String("type", evt.Type), zap.Error(err))
+
+		return nil
+	}
+
+	if err != nil {
+		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "%s", evt.Type)
+	}
+
+	s.logger.Info("Consumed", zap.String("type", evt.Type))
+
+	return nil
+}
+
+// retry rewinds the partition to msg so the next poll returns it again, committing a later message would skip
+// it. It keeps polling instead of retrying in place, so the consumer is not removed from the group for exceeding
+// "max.poll.interval.ms". When rewinding fails it returns an error, consuming must stop because it would skip msg.
+func (s *Server) retry(msg *kafka.Message) error {
+	res, err := s.kafka.Consumer.SeekPartitions([]kafka.TopicPartition{msg.TopicPartition})
+	if err == nil && len(res) == 1 {
+		err = res[0].Error
+	}
+
+	if err != nil {
+		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "SeekPartitions")
+	}
+
+	select {
+	case <-s.closeC:
+	case <-time.After(retryBackoff):
+	}
+
+	return nil
+}
+
+// closeConsumer closes the consumer, waiting at most consumerCloseTimeout. Closing waits for the broker to
+// acknowledge leaving the consumer group and it can block, the limit keeps shutdown shorter than the time a
+// container is given to stop. Committed offsets are not affected when it times out.
+func closeConsumer(consumer *kafka.Consumer) error {
+	closeErrC := make(chan error, 1)
+
+	go func() {
+		closeErrC <- consumer.Close()
+	}()
+
+	timer := time.NewTimer(consumerCloseTimeout)
+	defer timer.Stop()
+
+	select {
+	case err := <-closeErrC:
+		if err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "Consumer.Close")
+		}
+
+		return nil
+	case <-timer.C:
+		return internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "Consumer.Close: timed out after %s",
+			consumerCloseTimeout)
 	}
 }
