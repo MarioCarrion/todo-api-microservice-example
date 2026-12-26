@@ -15,8 +15,9 @@ import (
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/service"
 )
 
-// flushTimeout is how long Close waits for messages still in flight to be delivered.
-const flushTimeout = 5 * time.Second
+// flushTimeout is how long Close waits for messages still in flight to be delivered. It's short so the whole
+// shutdown fits in the time a container is given to stop.
+const flushTimeout = 3 * time.Second
 
 // KafkaMessageBroker represents Kafka as a Message Broker.
 type KafkaMessageBroker struct {
@@ -58,9 +59,13 @@ func (m *KafkaMessageBroker) Publisher() service.TaskMessageBrokerPublisher { //
 	return m.publisher
 }
 
-// Close delivers the messages still in flight and closes the broker.
+// Close delivers the messages still in flight and closes the broker. Messages not delivered within flushTimeout
+// are dropped, otherwise closing would wait for them until "message.timeout.ms" expires.
 func (m *KafkaMessageBroker) Close() error {
 	remaining := m.producer.Producer.Flush(int(flushTimeout.Milliseconds()))
+	if remaining > 0 {
+		_ = m.producer.Producer.Purge(kafka.PurgeQueue | kafka.PurgeInFlight)
+	}
 
 	m.producer.Producer.Close()
 

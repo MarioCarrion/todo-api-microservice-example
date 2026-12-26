@@ -135,11 +135,16 @@ func run(env, address string) (<-chan error, error) {
 		ctxTimeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 
 		defer func() {
-			_ = logger.Sync()
-
 			pool.Close()
 			srv.Close()
-			_ = msgBroker.Close()
+
+			// Logged instead of sent to errC, which may already hold the Shutdown error.
+			if err := msgBroker.Close(); err != nil {
+				logger.Error("Closing message broker", zap.Error(err))
+			}
+
+			// Synced last so everything logged during shutdown is written.
+			_ = logger.Sync()
 
 			stop()
 			cancel()

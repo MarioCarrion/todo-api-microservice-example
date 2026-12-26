@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"time"
 
 	esv7 "github.com/elastic/go-elasticsearch/v7"
@@ -80,7 +81,7 @@ func (t *Task) Index(ctx context.Context, task internal.Task) error {
 	defer resp.Body.Close()
 
 	if resp.IsError() {
-		return internal.NewErrorf(internal.ErrorCodeUnknown, "IndexRequest.Do %d", resp.StatusCode)
+		return responseError("IndexRequest.Do", resp)
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -101,8 +102,13 @@ func (t *Task) Delete(ctx context.Context, id string) error {
 	}
 	defer resp.Body.Close()
 
+	// The task is already gone, deleting it again (for example a replayed message) is not an error.
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+
 	if resp.IsError() {
-		return internal.NewErrorf(internal.ErrorCodeUnknown, "DeleteRequest.Do %d", resp.StatusCode)
+		return responseError("DeleteRequest.Do", resp)
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -232,4 +238,17 @@ func (t *Task) Search(ctx context.Context, args internal.SearchParams) (internal
 		Tasks: res,
 		Total: hits.Hits.Total.Value,
 	}, nil
+}
+
+// responseError returns the error for a failed response. 4xx responses use ErrorCodeInvalidArgument because the
+// request will fail every time it's sent, except for timeouts and rate limiting which can succeed when retried.
+func responseError(operation string, resp *esv7api.Response) error {
+	code := internal.ErrorCodeUnknown
+
+	if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError &&
+		resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+		code = internal.ErrorCodeInvalidArgument
+	}
+
+	return internal.NewErrorf(code, "%s %d", operation, resp.StatusCode)
 }

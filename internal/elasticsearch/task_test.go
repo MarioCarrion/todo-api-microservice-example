@@ -123,6 +123,61 @@ func TestTask_All(t *testing.T) {
 	}
 }
 
+func TestTask_Errors(t *testing.T) {
+	t.Parallel()
+
+	client := setupClient()
+	if client.err != nil {
+		t.Fatalf("Failed to setupClient: %v", client.err)
+	}
+
+	taskRepo := elasticsearchtask.NewTask(client.elasticsearch)
+
+	// Elasticsearch rejects document IDs longer than 512 bytes with a 400.
+	tooLongID := strings.Repeat("x", 513)
+
+	tests := []struct {
+		name     string
+		call     func(ctx context.Context) error
+		wantCode *internal.ErrorCode
+	}{
+		{
+			name: "Delete: missing task is not an error",
+			call: func(ctx context.Context) error {
+				return taskRepo.Delete(ctx, "does-not-exist")
+			},
+		},
+		{
+			name: "Index: rejected document is an invalid argument",
+			call: func(ctx context.Context) error {
+				return taskRepo.Index(ctx, internal.Task{ID: tooLongID, Description: "rejected"})
+			},
+			wantCode: new(internal.ErrorCodeInvalidArgument),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tt.call(t.Context())
+
+			if tt.wantCode == nil {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+
+				return
+			}
+
+			var ierr *internal.Error
+			if !errors.As(err, &ierr) || ierr.Code() != *tt.wantCode {
+				t.Fatalf("expected error with code %d, got %v", *tt.wantCode, err)
+			}
+		})
+	}
+}
+
 //-
 
 var setupClient = sync.OnceValue(func() ElasticsearchClient { //nolint: gochecknoglobals
