@@ -81,7 +81,7 @@ func (t *Task) Index(ctx context.Context, task internal.Task) error {
 	defer resp.Body.Close()
 
 	if resp.IsError() {
-		return responseError("IndexRequest.Do", resp)
+		return responseError("IndexRequest.Do", resp.StatusCode)
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -108,7 +108,7 @@ func (t *Task) Delete(ctx context.Context, id string) error {
 	}
 
 	if resp.IsError() {
-		return responseError("DeleteRequest.Do", resp)
+		return responseError("DeleteRequest.Do", resp.StatusCode)
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -240,15 +240,16 @@ func (t *Task) Search(ctx context.Context, args internal.SearchParams) (internal
 	}, nil
 }
 
-// responseError returns the error for a failed response. 4xx responses use ErrorCodeInvalidArgument because the
-// request will fail every time it's sent, except for timeouts and rate limiting which can succeed when retried.
-func responseError(operation string, resp *esv7api.Response) error {
+// responseError returns the error for a failed response. Only responses meaning the request itself is wrong use
+// ErrorCodeInvalidArgument, because sending it again fails every time: 400 (for example a rejected document) and
+// 413 (a document too large). Every other status may succeed later and uses ErrorCodeUnknown, for example 403 for a
+// write block on the index, 401 for credentials or 429 for rate limiting.
+func responseError(operation string, status int) error {
 	code := internal.ErrorCodeUnknown
 
-	if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError &&
-		resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
 		code = internal.ErrorCodeInvalidArgument
 	}
 
-	return internal.NewErrorf(code, "%s %d", operation, resp.StatusCode)
+	return internal.NewErrorf(code, "%s %d", operation, status)
 }

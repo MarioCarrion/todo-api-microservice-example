@@ -85,8 +85,8 @@ func run(env string) (<-chan error, error) {
 		syscall.SIGQUIT)
 
 	go func() {
-		// The consumer stops by itself when it can't continue without skipping messages, the process then exits
-		// with an error so it can be restarted from the last committed offset.
+		// The consumer stops by itself when it can't continue, because it would skip a message or after a fatal
+		// consumer error. The process then exits with an error so it can be restarted from the last committed offset.
 		select {
 		case <-ctx.Done():
 			logger.Info("Shutdown signal received")
@@ -104,36 +104,22 @@ func run(env string) (<-chan error, error) {
 			close(errC)
 		}()
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
+		err := srv.Shutdown(ctxTimeout) //nolint: contextcheck
+
+		// The consumer must not be closed while polling, it's only closed once the consuming goroutine exits. That
+		// includes when it stopped by itself with an error, so it still leaves the consumer group cleanly.
+		select {
+		case <-srv.doneC:
+		default:
 			errC <- err
 
 			return
 		}
 
-		// Only closed after the consuming goroutine exits, the consumer must not be closed while polling. Closing
-		// waits for the broker to acknowledge leaving the consumer group and it can block, so it has its own limit,
-		// shorter than the time a container is given to stop. Committed offsets are not affected when it times out.
 		logger.Info("Closing Kafka consumer")
 
-		closeTimeout := time.NewTimer(consumerCloseTimeout)
-		defer closeTimeout.Stop()
-
-		closeErrC := make(chan error, 1)
-
-		go func() {
-			closeErrC <- kafka.Consumer.Close()
-		}()
-
-		select {
-		case err := <-closeErrC:
-			if err != nil {
-				errC <- internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "Consumer.Close")
-
-				return
-			}
-		case <-closeTimeout.C:
-			errC <- internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "Consumer.Close: timed out after %s",
-				consumerCloseTimeout)
+		if err := errors.Join(err, closeConsumer(kafka.Consumer)); err != nil {
+			errC <- err
 
 			return
 		}
@@ -206,8 +192,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 }
 
-// consume processes messages until Shutdown is called. It returns an error when it can't continue without
-// skipping a message.
+// consume processes messages until Shutdown is called. It returns an error when it can't continue: when it would
+// skip a message or after a fatal consumer error.
 func (s *Server) consume() error {
 	for {
 		select {
@@ -232,8 +218,12 @@ func (s *Server) consume() error {
 				s.logger.Error("commit failed", zap.Error(err))
 			}
 		case kafka.Error:
-			// librdkafka recovers from non-fatal errors by itself.
-			s.logger.Error("Kafka consumer error", zap.Error(evt), zap.Bool("fatal", evt.IsFatal()))
+			// librdkafka recovers from non-fatal errors by itself, after a fatal one the consumer can't be used.
+			if evt.IsFatal() {
+				return internaldomain.WrapErrorf(evt, internaldomain.ErrorCodeUnknown, "fatal Kafka consumer error")
+			}
+
+			s.logger.Error("Kafka consumer error", zap.Error(evt))
 		}
 	}
 }
@@ -299,4 +289,30 @@ func (s *Server) retry(msg *kafka.Message) error {
 	}
 
 	return nil
+}
+
+// closeConsumer closes the consumer, waiting at most consumerCloseTimeout. Closing waits for the broker to
+// acknowledge leaving the consumer group and it can block, the limit keeps shutdown shorter than the time a
+// container is given to stop. Committed offsets are not affected when it times out.
+func closeConsumer(consumer *kafka.Consumer) error {
+	closeErrC := make(chan error, 1)
+
+	go func() {
+		closeErrC <- consumer.Close()
+	}()
+
+	timer := time.NewTimer(consumerCloseTimeout)
+	defer timer.Stop()
+
+	select {
+	case err := <-closeErrC:
+		if err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "Consumer.Close")
+		}
+
+		return nil
+	case <-timer.C:
+		return internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "Consumer.Close: timed out after %s",
+			consumerCloseTimeout)
+	}
 }
