@@ -135,17 +135,6 @@ func run(env, address string) (<-chan error, error) {
 		ctxTimeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 
 		defer func() {
-			pool.Close()
-			srv.Close()
-
-			// Logged instead of sent to errC, which may already hold the Shutdown error.
-			if err := msgBroker.Close(); err != nil {
-				logger.Error("Closing message broker", zap.Error(err))
-			}
-
-			// Synced last so everything logged during shutdown is written.
-			_ = logger.Sync()
-
 			stop()
 			cancel()
 			close(errC)
@@ -153,11 +142,27 @@ func run(env, address string) (<-chan error, error) {
 
 		srv.SetKeepAlivesEnabled(false)
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
-			errC <- err
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
+		shutdownErr := srv.Shutdown(ctxTimeout) //nolint: contextcheck
+
+		pool.Close()
+		srv.Close()
+
+		// Logged instead of sent to errC, which is for the Shutdown error.
+		if err := msgBroker.Close(); err != nil {
+			logger.Error("Closing message broker", zap.Error(err))
 		}
 
-		logger.Info("Shutdown completed")
+		if shutdownErr == nil {
+			logger.Info("Shutdown completed")
+		}
+
+		// Synced last so everything logged during shutdown is written.
+		_ = logger.Sync()
+
+		if shutdownErr != nil {
+			errC <- shutdownErr
+		}
 	}()
 
 	go func() {

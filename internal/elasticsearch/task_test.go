@@ -154,6 +154,20 @@ func TestTask_Errors(t *testing.T) {
 			},
 			wantCode: new(internal.ErrorCodeInvalidArgument),
 		},
+		{
+			name: "Index: missing ID is an invalid argument",
+			call: func(ctx context.Context) error {
+				return taskRepo.Index(ctx, internal.Task{Description: "no id"})
+			},
+			wantCode: new(internal.ErrorCodeInvalidArgument),
+		},
+		{
+			name: "Delete: missing ID is an invalid argument",
+			call: func(ctx context.Context) error {
+				return taskRepo.Delete(ctx, "")
+			},
+			wantCode: new(internal.ErrorCodeInvalidArgument),
+		},
 	}
 
 	for _, tt := range tests {

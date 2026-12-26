@@ -96,31 +96,34 @@ func run(env string) (<-chan error, error) {
 
 		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
+		// The error is sent to errC only after the logger is synced, main exits as soon as it receives one.
+		var err error
+
 		defer func() {
 			_ = logger.Sync()
+
+			if err != nil {
+				errC <- err
+			}
 
 			stop()
 			cancel()
 			close(errC)
 		}()
 
-		err := srv.Shutdown(ctxTimeout) //nolint: contextcheck
+		err = srv.Shutdown(ctxTimeout) //nolint: contextcheck
 
 		// The consumer must not be closed while polling, it's only closed once the consuming goroutine exits. That
 		// includes when it stopped by itself with an error, so it still leaves the consumer group cleanly.
 		select {
 		case <-srv.doneC:
 		default:
-			errC <- err
-
 			return
 		}
 
 		logger.Info("Closing Kafka consumer")
 
-		if err := errors.Join(err, closeConsumer(kafka.Consumer)); err != nil {
-			errC <- err
-
+		if err = errors.Join(err, closeConsumer(kafka.Consumer)); err != nil {
 			return
 		}
 

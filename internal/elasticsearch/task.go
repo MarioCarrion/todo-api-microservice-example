@@ -44,6 +44,11 @@ func NewTask(client *esv7.Client) *Task {
 
 // Index creates or updates a task in an index.
 func (t *Task) Index(ctx context.Context, task internal.Task) error {
+	// Without an ID Elasticsearch generates one, the document then can't be updated or deleted.
+	if task.ID == "" {
+		return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "task id is required")
+	}
+
 	body := indexedTask{
 		ID:          task.ID,
 		Description: task.Description,
@@ -91,6 +96,11 @@ func (t *Task) Index(ctx context.Context, task internal.Task) error {
 
 // Delete removes a task from the index.
 func (t *Task) Delete(ctx context.Context, id string) error {
+	// Without an ID the request is sent to the index type path, which Elasticsearch rejects with a 405.
+	if id == "" {
+		return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "task id is required")
+	}
+
 	req := esv7api.DeleteRequest{
 		Index:      t.index,
 		DocumentID: id,
