@@ -92,7 +92,6 @@ func run(env string) (<-chan error, error) {
 
 		defer func() {
 			_ = logger.Sync()
-			_ = kafka.Consumer.Unsubscribe()
 
 			stop()
 			cancel()
@@ -101,6 +100,31 @@ func run(env string) (<-chan error, error) {
 
 		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
 			errC <- err
+
+			return
+		}
+
+		// Only closed after the consuming goroutine exits, the consumer must not be closed while polling. Closing
+		// waits for the broker to acknowledge leaving the consumer group, so it's bounded by the shutdown timeout.
+		logger.Info("Closing Kafka consumer")
+
+		closeErrC := make(chan error, 1)
+
+		go func() {
+			closeErrC <- kafka.Consumer.Close()
+		}()
+
+		select {
+		case err := <-closeErrC:
+			if err != nil {
+				errC <- internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "Consumer.Close")
+
+				return
+			}
+		case <-ctxTimeout.Done():
+			errC <- internaldomain.WrapErrorf(ctxTimeout.Err(), internaldomain.ErrorCodeUnknown, "Consumer.Close")
+
+			return
 		}
 
 		logger.Info("Shutdown completed")
@@ -115,6 +139,15 @@ func run(env string) (<-chan error, error) {
 	return errC, nil
 }
 
+const (
+	// pollTimeout is how long each poll waits for a message.
+	pollTimeout = 150 * time.Millisecond
+
+	// retryBackoff is how long to wait before processing a failed message again.
+	retryBackoff = time.Second
+)
+
+// Server indexes the tasks received from Kafka.
 type Server struct {
 	logger *zap.Logger
 	kafka  *internal.KafkaConsumer
@@ -123,79 +156,108 @@ type Server struct {
 	closeC chan struct{}
 }
 
-// ListenAndServe ...
+// ListenAndServe starts consuming messages in a new goroutine. The goroutine exits after Shutdown is called and
+// closes doneC when it does.
 func (s *Server) ListenAndServe() {
-	commit := func(msg *kafka.Message) {
-		if _, err := s.kafka.Consumer.CommitMessage(msg); err != nil {
-			s.logger.Error("commit failed", zap.Error(err))
-		}
-	}
-
 	go func() {
-		run := true
+		defer close(s.doneC)
 
-		for run {
-			select {
-			case <-s.closeC:
-				run = false
-
-				break
-			default:
-				msg, ok := s.kafka.Consumer.Poll(150).(*kafka.Message)
-				if !ok {
-					continue
-				}
-
-				var evt struct {
-					Type  string
-					Value internaldomain.Task
-				}
-
-				if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
-					s.logger.Info("Ignoring message, invalid", zap.Error(err))
-					commit(msg)
-
-					continue
-				}
-
-				ok = false
-
-				switch evt.Type {
-				case internalkafka.TaskUpdatedMessageType, internalkafka.TaskCreatedMessageType:
-					if err := s.task.Index(context.Background(), evt.Value); err == nil {
-						ok = true
-					}
-				case internalkafka.TaskDeletedMessageType:
-					if err := s.task.Delete(context.Background(), evt.Value.ID); err == nil {
-						ok = true
-					}
-				}
-
-				if ok {
-					s.logger.Info("Consumed", zap.String("type", evt.Type))
-					commit(msg)
-				}
-			}
-		}
+		s.consume()
 
 		s.logger.Info("No more messages to consume. Exiting.")
-
-		s.doneC <- struct{}{}
 	}()
 }
 
-// Shutdown ...
+// Shutdown stops consuming messages and waits for the consuming goroutine to exit.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down server")
 
 	close(s.closeC)
 
+	select {
+	case <-ctx.Done():
+		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
+	case <-s.doneC:
+		return nil
+	}
+}
+
+func (s *Server) consume() {
 	for {
 		select {
-		case <-ctx.Done():
-			return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
-		case <-s.doneC:
-			return nil
+		case <-s.closeC:
+			return
+		default:
 		}
+
+		switch evt := s.kafka.Consumer.Poll(int(pollTimeout.Milliseconds())).(type) {
+		case *kafka.Message:
+			if err := s.handle(evt); err != nil {
+				s.logger.Error("Couldn't process message, retrying", zap.Error(err))
+				s.retry(evt)
+
+				continue
+			}
+
+			if _, err := s.kafka.Consumer.CommitMessage(evt); err != nil {
+				s.logger.Error("commit failed", zap.Error(err))
+			}
+		case kafka.Error:
+			// librdkafka recovers from non-fatal errors by itself.
+			s.logger.Error("Kafka consumer error", zap.Error(evt), zap.Bool("fatal", evt.IsFatal()))
+		}
+	}
+}
+
+// handle processes a message. Messages that can never be processed are logged and return nil so they are
+// committed, an error means the message must be processed again.
+func (s *Server) handle(msg *kafka.Message) error {
+	var evt struct {
+		Type  string
+		Value internaldomain.Task
+	}
+
+	if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
+		s.logger.Info("Ignoring message, invalid", zap.Error(err))
+
+		return nil
+	}
+
+	switch evt.Type {
+	case internalkafka.TaskUpdatedMessageType, internalkafka.TaskCreatedMessageType:
+		if err := s.task.Index(context.Background(), evt.Value); err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Index")
+		}
+	case internalkafka.TaskDeletedMessageType:
+		if err := s.task.Delete(context.Background(), evt.Value.ID); err != nil {
+			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Delete")
+		}
+	default:
+		s.logger.Info("Ignoring message, unknown type", zap.String("type", evt.Type))
+
+		return nil
+	}
+
+	s.logger.Info("Consumed", zap.String("type", evt.Type))
+
+	return nil
+}
+
+// retry rewinds the partition to msg so the next poll returns it again, committing a later message would skip
+// it. It keeps polling instead of retrying in place, so the consumer is not removed from the group for exceeding
+// "max.poll.interval.ms".
+func (s *Server) retry(msg *kafka.Message) {
+	res, err := s.kafka.Consumer.SeekPartitions([]kafka.TopicPartition{msg.TopicPartition})
+	if err == nil && len(res) == 1 {
+		err = res[0].Error
+	}
+
+	if err != nil {
+		s.logger.Error("seek failed, the message may be skipped", zap.Error(err))
+	}
+
+	select {
+	case <-s.closeC:
+	case <-time.After(retryBackoff):
 	}
 }

@@ -90,7 +90,7 @@ func run(env, address string) (<-chan error, error) {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewMemcached")
 	}
 
-	msgBroker, err := NewMessageBrokerPublisher(conf)
+	msgBroker, err := NewMessageBrokerPublisher(conf, logger)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "NewMessageBroker")
 	}
