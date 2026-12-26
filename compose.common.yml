@@ -8,6 +8,8 @@ services:
     ports:
       - 9234:9234
     command: rest-server -env /api/env.example
+    # Longer than the time the server needs to shut down gracefully, Docker's default may be shorter.
+    stop_grace_period: 15s
     environment:
       DATABASE_HOST: postgres
       ELASTICSEARCH_URL: http://elasticsearch:9200
@@ -28,6 +30,8 @@ services:
       args:
         GO_VERSION: ${GO_VERSION:?GO_VERSION must be set, use "make docker"}
     command: elasticsearch-indexer -env /api/env.example
+    # Longer than the time the server needs to shut down gracefully, Docker's default may be shorter.
+    stop_grace_period: 15s
     environment:
       ELASTICSEARCH_URL: http://elasticsearch:9200
       VAULT_ADDRESS: http://vault:8300

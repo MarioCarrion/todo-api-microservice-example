@@ -94,7 +94,7 @@ func run(env string) (<-chan error, error) {
 			logger.Error("Consumer stopped")
 		}
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
 		defer func() {
 			_ = logger.Sync()
@@ -157,7 +157,11 @@ const (
 	// retryBackoff is how long to wait before processing a failed message again.
 	retryBackoff = time.Second
 
-	// consumerCloseTimeout is the longest shutdown waits for the consumer to close.
+	// consumerStopTimeout is the longest shutdown waits for the consuming goroutine to stop, and
+	// consumerCloseTimeout for the consumer to close afterwards. Together they must be shorter than the time the
+	// process is given to stop ("stop_grace_period" in compose.common.yml), so a hang is logged as a timeout
+	// instead of the process being killed.
+	consumerStopTimeout  = 4 * time.Second
 	consumerCloseTimeout = 5 * time.Second
 )
 
@@ -192,7 +196,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
+		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "consumer did not stop in time")
 	case <-s.doneC:
 		if s.err != nil {
 			return internaldomain.WrapErrorf(s.err, internaldomain.ErrorCodeUnknown, "consume")
