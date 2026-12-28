@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/elastic/go-elasticsearch/v7"
+	"github.com/elastic/go-elasticsearch/v7/esapi"
 	"github.com/google/go-cmp/cmp"
 	"github.com/testcontainers/testcontainers-go"
 	elasticsearchtest "github.com/testcontainers/testcontainers-go/modules/elasticsearch"
@@ -120,6 +121,80 @@ func TestTask_All(t *testing.T) {
 
 	if len(results.Tasks) != 0 {
 		t.Fatalf("Expected NOT to find indexed task")
+	}
+}
+
+// TestTask_ClosedIndex doesn't run in parallel: it closes the index the other tests use. Tests that aren't parallel
+// finish before the parallel ones start.
+func TestTask_ClosedIndex(t *testing.T) { //nolint: paralleltest
+	client := setupClient()
+	if client.err != nil {
+		t.Fatalf("Failed to setupClient: %v", client.err)
+	}
+
+	es := client.elasticsearch
+	taskRepo := elasticsearchtask.NewTask(es)
+
+	// The index must exist to be closed.
+	if err := taskRepo.Index(t.Context(), internal.Task{ID: "closed-index", Description: "before"}); err != nil {
+		t.Fatalf("expected no error indexing, got %v", err)
+	}
+
+	setOpen := func(open bool) error {
+		var (
+			resp *esapi.Response
+			err  error
+		)
+
+		if open {
+			resp, err = es.Indices.Open([]string{"tasks"})
+		} else {
+			resp, err = es.Indices.Close([]string{"tasks"})
+		}
+
+		if err != nil {
+			return err //nolint: wrapcheck
+		}
+		defer resp.Body.Close()
+
+		if resp.IsError() {
+			return errors.New(resp.String())
+		}
+
+		return nil
+	}
+
+	if err := setOpen(false); err != nil {
+		t.Fatalf("Failed to close the index: %v", err)
+	}
+
+	t.Cleanup(func() {
+		if err := setOpen(true); err != nil {
+			t.Errorf("Failed to reopen the index: %v", err)
+		}
+	})
+
+	// Retryable, the requests succeed once the index is reopened.
+	for name, call := range map[string]func(context.Context) error{
+		"Index": func(ctx context.Context) error {
+			return taskRepo.Index(ctx, internal.Task{ID: "closed-index", Description: "while closed"})
+		},
+		"Delete": func(ctx context.Context) error {
+			return taskRepo.Delete(ctx, "closed-index")
+		},
+	} {
+		var ierr *internal.Error
+		if err := call(t.Context()); !errors.As(err, &ierr) || ierr.Code() != internal.ErrorCodeUnknown {
+			t.Fatalf("%s: expected error with code %d, got %v", name, internal.ErrorCodeUnknown, err)
+		}
+	}
+
+	if err := setOpen(true); err != nil {
+		t.Fatalf("Failed to reopen the index: %v", err)
+	}
+
+	if err := taskRepo.Index(t.Context(), internal.Task{ID: "closed-index", Description: "after"}); err != nil {
+		t.Fatalf("expected no error after reopening, got %v", err)
 	}
 }
 
