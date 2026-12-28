@@ -153,8 +153,9 @@ func TestTask_ClosedIndex(t *testing.T) { //nolint: paralleltest
 		}
 
 		if err != nil {
-			return err //nolint: wrapcheck
+			return err
 		}
+
 		defer resp.Body.Close()
 
 		if resp.IsError() {
