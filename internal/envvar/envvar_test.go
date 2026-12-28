@@ -2,6 +2,8 @@ package envvar_test
 
 import (
 	"errors"
+	"io/fs"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -89,5 +91,14 @@ func TestConfiguration_Get(t *testing.T) { //nolint: paralleltest
 				}
 			}
 		})
+	}
+}
+
+func TestLoad(t *testing.T) {
+	t.Parallel()
+
+	err := envvar.Load(filepath.Join(t.TempDir(), "missing.env"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected the error to wrap fs.ErrNotExist, got %v", err)
 	}
 }

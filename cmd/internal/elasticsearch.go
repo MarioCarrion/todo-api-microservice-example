@@ -8,20 +8,23 @@ import (
 )
 
 // NewElasticSearch instantiates the ElasticSearch client using configuration defined in environment variables.
-func NewElasticSearch(_ *envvar.Configuration) (es *esv7.Client, err error) {
-	es, err = esv7.NewDefaultClient()
+func NewElasticSearch(_ *envvar.Configuration) (*esv7.Client, error) {
+	client, err := esv7.NewDefaultClient()
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "elasticsearch.Open")
 	}
 
-	res, err := es.Info()
+	res, err := client.Info()
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "es.Info")
 	}
 
-	defer func() {
-		err = res.Body.Close()
-	}()
+	// Only the status matters, an error closing the body doesn't mean the client can't be used.
+	defer res.Body.Close()
 
-	return es, nil
+	if res.IsError() {
+		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "es.Info: %s", res.Status())
+	}
+
+	return client, nil
 }

@@ -22,7 +22,10 @@ func NewRedis(conf *envvar.Configuration) (*redis.Client, error) {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get REDIS_DB")
 	}
 
-	dbi, _ := strconv.Atoi(db)
+	dbi, err := strconv.Atoi(db)
+	if err != nil {
+		return nil, internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "REDIS_DB must be a database number")
+	}
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr: host,
