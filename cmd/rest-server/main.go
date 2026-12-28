@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,11 +36,13 @@ import (
 var content embed.FS
 
 const (
-	// shutdownTimeout is the longest shutdown waits for the requests still running, and poolCloseTimeout for the
-	// database pool to close afterwards. With flushTimeout they must be shorter than the time the process is given
-	// to stop ("stop_grace_period" in compose.common.yml), so the message broker is always flushed.
-	shutdownTimeout  = 5 * time.Second
-	poolCloseTimeout = 2 * time.Second
+	// shutdownTimeout is the longest shutdown waits for the requests still running, requestsWaitTimeout for them
+	// to return once canceled, and poolCloseTimeout for the database pool to close afterwards. With flushTimeout
+	// they must be shorter than the time the process is given to stop ("stop_grace_period" in compose.common.yml),
+	// so the message broker is always flushed.
+	shutdownTimeout     = 5 * time.Second
+	requestsWaitTimeout = 2 * time.Second
+	poolCloseTimeout    = 2 * time.Second
 )
 
 // MessageBrokerPublisher represents the type that indicates the different Message Brokers supported.
@@ -135,6 +138,19 @@ func run(env, address string) (<-chan error, error) {
 
 	srv.BaseContext = func(net.Listener) context.Context { return requestsCtx }
 
+	// Counts the requests still running, after canceling them shutdown waits for them to return before closing the
+	// message broker: one that already wrote to the database may still be about to publish.
+	var requests sync.WaitGroup
+
+	handler := srv.Handler
+
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		defer requests.Done()
+
+		handler.ServeHTTP(w, r)
+	})
+
 	errC := make(chan error, 1)
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -164,8 +180,14 @@ func run(env, address string) (<-chan error, error) {
 		cancelRequests()
 		srv.Close()
 
-		if err := closePool(pool); err != nil {
-			logger.Error("Closing database pool", zap.Error(err))
+		if !waitTimeout(requests.Wait, requestsWaitTimeout) {
+			logger.Error("Waiting for requests: timed out", zap.Duration("timeout", requestsWaitTimeout))
+		}
+
+		// Closing waits for the connections to be cleaned up, for one used by a canceled query that can take as long
+		// as the database takes to respond.
+		if !waitTimeout(pool.Close, poolCloseTimeout) {
+			logger.Error("Closing database pool: timed out", zap.Duration("timeout", poolCloseTimeout))
 		}
 
 		// Logged instead of sent to errC, which is for the Shutdown error.
@@ -268,24 +290,23 @@ func newServer(conf serverConfig) *http.Server {
 	}
 }
 
-// closePool closes the pool, waiting at most poolCloseTimeout. Closing waits for the connections to be cleaned up,
-// for one used by a canceled query that can take as long as the database takes to respond. The limit makes sure
-// the message broker is still flushed before the process is given to stop runs out.
-func closePool(pool *pgxpool.Pool) error {
+// waitTimeout calls fn and waits at most timeout for it to return, it reports whether it did. fn keeps running in
+// the background when it doesn't.
+func waitTimeout(fn func(), timeout time.Duration) bool {
 	doneC := make(chan struct{})
 
 	go func() {
-		pool.Close()
+		fn()
 		close(doneC)
 	}()
 
-	timer := time.NewTimer(poolCloseTimeout)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	select {
 	case <-doneC:
-		return nil
+		return true
 	case <-timer.C:
-		return internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "pool.Close: timed out after %s", poolCloseTimeout)
+		return false
 	}
 }

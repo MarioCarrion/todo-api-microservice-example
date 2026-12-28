@@ -146,6 +146,9 @@ const (
 	// retryBackoff is how long to wait before processing a failed message again.
 	retryBackoff = time.Second
 
+	// handleTimeout is the longest a message waits for Elasticsearch, it must be shorter than max.poll.interval.ms.
+	handleTimeout = 10 * time.Second
+
 	// consumerStopTimeout is the longest shutdown waits for the consuming goroutine to stop, and
 	// consumerCloseTimeout for the consumer to close afterwards. Together they must be shorter than the time the
 	// process is given to stop ("stop_grace_period" in compose.common.yml), so a hang is logged as a timeout
@@ -170,7 +173,19 @@ func (s *Server) ListenAndServe() {
 	go func() {
 		defer close(s.doneC)
 
-		s.err = s.consume()
+		// Canceled by Shutdown, it stops a request to Elasticsearch still running.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		go func() {
+			select {
+			case <-s.closeC:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
+		s.err = s.consume(ctx)
 
 		s.logger.Info("No more messages to consume. Exiting.")
 	}()
@@ -197,7 +212,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // consume processes messages until Shutdown is called. It returns an error when it can't continue: when it would
 // skip a message or after a fatal consumer error.
-func (s *Server) consume() error {
+func (s *Server) consume(ctx context.Context) error {
 	for {
 		select {
 		case <-s.closeC:
@@ -207,7 +222,7 @@ func (s *Server) consume() error {
 
 		switch evt := s.kafka.Consumer.Poll(int(pollTimeout.Milliseconds())).(type) {
 		case *kafka.Message:
-			if err := s.handle(evt); err != nil {
+			if err := s.handle(ctx, evt); err != nil {
 				s.logger.Error("Couldn't process message, retrying", zap.Error(err))
 
 				if err := s.retry(evt); err != nil {
@@ -233,7 +248,7 @@ func (s *Server) consume() error {
 
 // handle processes a message. Messages that can never be processed, invalid ones or ones Elasticsearch rejects,
 // are logged and return nil so they are committed, an error means the message must be processed again.
-func (s *Server) handle(msg *kafka.Message) error {
+func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 	var evt struct {
 		Type  string
 		Value internaldomain.Task
@@ -245,13 +260,18 @@ func (s *Server) handle(msg *kafka.Message) error {
 		return nil
 	}
 
+	// The Elasticsearch client has no response timeout, without one a request that never gets a response blocks
+	// the consumer, which then stops polling and is removed from the consumer group.
+	ctx, cancel := context.WithTimeout(ctx, handleTimeout)
+	defer cancel()
+
 	var err error
 
 	switch evt.Type {
 	case internalkafka.TaskUpdatedMessageType, internalkafka.TaskCreatedMessageType:
-		err = s.task.Index(context.Background(), evt.Value)
+		err = s.task.Index(ctx, evt.Value)
 	case internalkafka.TaskDeletedMessageType:
-		err = s.task.Delete(context.Background(), evt.Value.ID)
+		err = s.task.Delete(ctx, evt.Value.ID)
 	default:
 		s.logger.Info("Ignoring message, unknown type", zap.String("type", evt.Type))
 
