@@ -22,7 +22,7 @@ import (
 
 const (
 	// dockerImage version must match the docker image version listed in `compose.kafka.yml`.
-	dockerImage = "confluentinc/confluent-local:7.6.2"
+	dockerImage = "confluentinc/cp-kafka:8.3.2"
 
 	// topicName is the Kafka topic used in tests.
 	topicName = "test-tasks-topic"
@@ -228,6 +228,14 @@ var setupClient = sync.OnceValue(func() KafkaClient { //nolint: gochecknoglobals
 
 	res.producer = producer
 
+	//- Topic, created before subscribing because the consumer reports an error for topics that don't exist yet.
+
+	if err := createTopic(ctx, producer); err != nil {
+		res.err = err
+
+		return res
+	}
+
 	//- Consumer
 
 	config := kafka.ConfigMap{
@@ -286,4 +294,27 @@ func (r *KafkaClient) Teardown() error {
 	}
 
 	return err
+}
+
+func createTopic(ctx context.Context, producer *kafka.Producer) error {
+	admin, err := kafka.NewAdminClientFromProducer(producer)
+	if err != nil {
+		return fmt.Errorf("failed to instantiate kafka admin client: %w", err)
+	}
+	defer admin.Close()
+
+	res, err := admin.CreateTopics(ctx, []kafka.TopicSpecification{{
+		Topic:             topicName,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	}})
+	if err != nil {
+		return fmt.Errorf("failed to create kafka topic: %w", err)
+	}
+
+	if err := res[0].Error; err.Code() != kafka.ErrNoError {
+		return fmt.Errorf("failed to create kafka topic: %w", err)
+	}
+
+	return nil
 }

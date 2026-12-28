@@ -7,9 +7,11 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,6 +34,16 @@ import (
 
 //go:embed static
 var content embed.FS
+
+const (
+	// shutdownTimeout is the longest shutdown waits for the requests still running, requestsWaitTimeout for them
+	// to return once canceled, and poolCloseTimeout for the database pool to close afterwards. With flushTimeout
+	// they must be shorter than the time the process is given to stop ("stop_grace_period" in compose.common.yml),
+	// so the message broker is always flushed.
+	shutdownTimeout     = 5 * time.Second
+	requestsWaitTimeout = 2 * time.Second
+	poolCloseTimeout    = 2 * time.Second
+)
 
 // MessageBrokerPublisher represents the type that indicates the different Message Brokers supported.
 type MessageBrokerPublisher interface {
@@ -90,7 +102,7 @@ func run(env, address string) (<-chan error, error) {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewMemcached")
 	}
 
-	msgBroker, err := NewMessageBrokerPublisher(conf)
+	msgBroker, err := NewMessageBrokerPublisher(conf, logger)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "NewMessageBroker")
 	}
@@ -120,6 +132,25 @@ func run(env, address string) (<-chan error, error) {
 		MessageBroker: msgBroker,
 	})
 
+	// Every request context derives from requestsCtx, canceling it stops the requests still running when Shutdown
+	// times out. The write timeout doesn't stop a handler, for example one waiting on the database.
+	requestsCtx, cancelRequests := context.WithCancel(context.Background())
+
+	srv.BaseContext = func(net.Listener) context.Context { return requestsCtx }
+
+	// Counts the requests still running, after canceling them shutdown waits for them to return before closing the
+	// message broker: one that already wrote to the database may still be about to publish.
+	var requests sync.WaitGroup
+
+	handler := srv.Handler
+
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		defer requests.Done()
+
+		handler.ServeHTTP(w, r)
+	})
+
 	errC := make(chan error, 1)
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -132,15 +163,9 @@ func run(env, address string) (<-chan error, error) {
 
 		logger.Info("Shutdown signal received")
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 
 		defer func() {
-			_ = logger.Sync()
-
-			pool.Close()
-			srv.Close()
-			_ = msgBroker.Close()
-
 			stop()
 			cancel()
 			close(errC)
@@ -148,11 +173,38 @@ func run(env, address string) (<-chan error, error) {
 
 		srv.SetKeepAlivesEnabled(false)
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
-			errC <- err
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
+		shutdownErr := srv.Shutdown(ctxTimeout) //nolint: contextcheck
+
+		// Stops the requests still running, so they are done publishing before the producer is closed.
+		cancelRequests()
+		srv.Close()
+
+		if !waitTimeout(requests.Wait, requestsWaitTimeout) {
+			logger.Error("Waiting for requests: timed out", zap.Duration("timeout", requestsWaitTimeout))
 		}
 
-		logger.Info("Shutdown completed")
+		// Closing waits for the connections to be cleaned up, for one used by a canceled query that can take as long
+		// as the database takes to respond.
+		if !waitTimeout(pool.Close, poolCloseTimeout) {
+			logger.Error("Closing database pool: timed out", zap.Duration("timeout", poolCloseTimeout))
+		}
+
+		// Logged instead of sent to errC, which is for the Shutdown error.
+		if err := msgBroker.Close(); err != nil {
+			logger.Error("Closing message broker", zap.Error(err))
+		}
+
+		if shutdownErr == nil {
+			logger.Info("Shutdown completed")
+		}
+
+		// Synced last so everything logged during shutdown is written.
+		_ = logger.Sync()
+
+		if shutdownErr != nil {
+			errC <- shutdownErr
+		}
 	}()
 
 	go func() {
@@ -235,5 +287,26 @@ func newServer(conf serverConfig) *http.Server {
 		ReadHeaderTimeout: 1 * time.Second,
 		WriteTimeout:      1 * time.Second,
 		IdleTimeout:       1 * time.Second,
+	}
+}
+
+// waitTimeout calls fn and waits at most timeout for it to return, it reports whether it did. fn keeps running in
+// the background when it doesn't.
+func waitTimeout(fn func(), timeout time.Duration) bool {
+	doneC := make(chan struct{})
+
+	go func() {
+		fn()
+		close(doneC)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-doneC:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"time"
 
 	esv7 "github.com/elastic/go-elasticsearch/v7"
@@ -43,6 +44,11 @@ func NewTask(client *esv7.Client) *Task {
 
 // Index creates or updates a task in an index.
 func (t *Task) Index(ctx context.Context, task internal.Task) error {
+	// Without an ID Elasticsearch generates one, the document then can't be updated or deleted.
+	if task.ID == "" {
+		return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "task id is required")
+	}
+
 	body := indexedTask{
 		ID:          task.ID,
 		Description: task.Description,
@@ -80,7 +86,7 @@ func (t *Task) Index(ctx context.Context, task internal.Task) error {
 	defer resp.Body.Close()
 
 	if resp.IsError() {
-		return internal.NewErrorf(internal.ErrorCodeUnknown, "IndexRequest.Do %d", resp.StatusCode)
+		return responseError("IndexRequest.Do", resp.StatusCode, errorType(resp.Body))
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -90,6 +96,11 @@ func (t *Task) Index(ctx context.Context, task internal.Task) error {
 
 // Delete removes a task from the index.
 func (t *Task) Delete(ctx context.Context, id string) error {
+	// Without an ID the request is sent to the index type path, which Elasticsearch rejects with a 405.
+	if id == "" {
+		return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "task id is required")
+	}
+
 	req := esv7api.DeleteRequest{
 		Index:      t.index,
 		DocumentID: id,
@@ -101,8 +112,13 @@ func (t *Task) Delete(ctx context.Context, id string) error {
 	}
 	defer resp.Body.Close()
 
+	// The task is already gone, deleting it again (for example a replayed message) is not an error.
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+
 	if resp.IsError() {
-		return internal.NewErrorf(internal.ErrorCodeUnknown, "DeleteRequest.Do %d", resp.StatusCode)
+		return responseError("DeleteRequest.Do", resp.StatusCode, errorType(resp.Body))
 	}
 
 	io.Copy(io.Discard, resp.Body) //nolint: errcheck
@@ -232,4 +248,44 @@ func (t *Task) Search(ctx context.Context, args internal.SearchParams) (internal
 		Tasks: res,
 		Total: hits.Hits.Total.Value,
 	}, nil
+}
+
+// indexClosedErrorType is the error type of the 400 Elasticsearch returns when the index is closed.
+const indexClosedErrorType = "index_closed_exception"
+
+// responseError returns the error for a failed response. Only responses meaning the request itself is wrong use
+// ErrorCodeInvalidArgument, because sending it again fails every time: 400 (for example a rejected document) and
+// 413 (a document too large). The exception is a 400 for a closed index, which succeeds once the index is reopened.
+// Every other status may succeed later and uses ErrorCodeUnknown, for example 403 for a write block on the index,
+// 401 for credentials or 429 for rate limiting.
+func responseError(operation string, status int, errType string) error {
+	code := internal.ErrorCodeUnknown
+
+	switch {
+	case status == http.StatusBadRequest && errType != indexClosedErrorType,
+		status == http.StatusRequestEntityTooLarge:
+		code = internal.ErrorCodeInvalidArgument
+	}
+
+	if errType != "" {
+		return internal.NewErrorf(code, "%s %d %s", operation, status, errType)
+	}
+
+	return internal.NewErrorf(code, "%s %d", operation, status)
+}
+
+// errorType returns the type of the error in an Elasticsearch error response, or an empty string when the body
+// doesn't have one.
+func errorType(body io.Reader) string {
+	var resp struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+
+	if err := json.NewDecoder(body).Decode(&resp); err != nil {
+		return ""
+	}
+
+	return resp.Error.Type
 }
