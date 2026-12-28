@@ -3,7 +3,6 @@ package internal
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/url"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,23 +14,32 @@ import (
 
 // NewPostgreSQL instantiates the PostgreSQL database using configuration defined in environment variables.
 func NewPostgreSQL(conf *envvar.Configuration) (*pgxpool.Pool, error) {
-	get := func(v string) string {
-		res, err := conf.Get(v)
+	// getErr keeps the first error, the values read after it are ignored.
+	var getErr error
+
+	get := func(key string) string {
+		if getErr != nil {
+			return ""
+		}
+
+		res, err := conf.Get(key)
 		if err != nil {
-			log.Fatalf("Couldn't get configuration value for %s: %s", v, err)
+			getErr = internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get %s", key)
 		}
 
 		return res
 	}
 
-	// XXX: We will revisit this code in future episodes replacing it with another solution
 	databaseHost := get("DATABASE_HOST")
 	databasePort := get("DATABASE_PORT")
 	databaseUsername := get("DATABASE_USERNAME")
 	databasePassword := get("DATABASE_PASSWORD")
 	databaseName := get("DATABASE_NAME")
 	databaseSSLMode := get("DATABASE_SSLMODE")
-	// XXX: -
+
+	if getErr != nil {
+		return nil, getErr
+	}
 
 	dsn := url.URL{
 		Scheme: "postgres",

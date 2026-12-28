@@ -122,7 +122,7 @@ func run(env, address string) (<-chan error, error) {
 
 	//-
 
-	srv := newServer(serverConfig{
+	srv, err := newServer(serverConfig{
 		Address:       address,
 		DB:            pool,
 		ElasticSearch: esClient,
@@ -131,6 +131,9 @@ func run(env, address string) (<-chan error, error) {
 		Memcached:     memcached,
 		MessageBroker: msgBroker,
 	})
+	if err != nil {
+		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "newServer")
+	}
 
 	// Every request context derives from requestsCtx, canceling it stops the requests still running when Shutdown
 	// times out. The write timeout doesn't stop a handler, for example one waiting on the database.
@@ -230,7 +233,7 @@ type serverConfig struct {
 	MessageBroker MessageBrokerPublisher
 }
 
-func newServer(conf serverConfig) *http.Server {
+func newServer(conf serverConfig) (*http.Server, error) {
 	repo := postgresql.NewTask(conf.DB)
 	mrepo := memcached.NewTask(conf.Memcached, repo, conf.Logger)
 
@@ -243,7 +246,11 @@ func newServer(conf serverConfig) *http.Server {
 
 	router := http.NewServeMux()
 
-	fsys, _ := fs.Sub(content, "static")
+	fsys, err := fs.Sub(content, "static")
+	if err != nil {
+		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "fs.Sub")
+	}
+
 	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(fsys))))
 
 	strictHandler := rest.NewStrictHandler(taskHandler, nil)
@@ -287,7 +294,7 @@ func newServer(conf serverConfig) *http.Server {
 		ReadHeaderTimeout: 1 * time.Second,
 		WriteTimeout:      1 * time.Second,
 		IdleTimeout:       1 * time.Second,
-	}
+	}, nil
 }
 
 // waitTimeout calls fn and waits at most timeout for it to return, it reports whether it did. fn keeps running in
