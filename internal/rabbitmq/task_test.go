@@ -185,6 +185,11 @@ func TestTask_All(t *testing.T) { //nolint: tparallel
 
 			select {
 			case msg := <-client.msgs:
+				// Persistent, so the durable queue keeps it across a broker restart.
+				if msg.DeliveryMode != amqp.Persistent {
+					t.Fatalf("Expected delivery mode %d, got %d", amqp.Persistent, msg.DeliveryMode)
+				}
+
 				tt.verify(t, msg.RoutingKey, msg.Body)
 			case <-ctx.Done():
 				t.Fatal("Did not receive message in time")
