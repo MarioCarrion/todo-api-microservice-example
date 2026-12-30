@@ -155,11 +155,13 @@ type Server struct {
 // ListenAndServe ...
 // XXX: Dead Letter Exchange will be implemented in future episodes.
 func (s *Server) ListenAndServe() error {
+	// Not exclusive: an exclusive queue is deleted when the connection closes, which loses the messages waiting
+	// in it every time the indexer restarts.
 	queue, err := s.rmq.Channel.QueueDeclare(
 		rabbitmq.ExchangeName, // name
 		true,                  // durable
 		false,                 // delete when unused
-		true,                  // exclusive
+		false,                 // exclusive
 		false,                 // no-wait
 		nil,                   // arguments
 	)

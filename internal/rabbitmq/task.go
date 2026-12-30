@@ -69,10 +69,11 @@ func (t *Task) publish(ctx context.Context, routingKey string, event any) error 
 		false,        // mandatory
 		false,        // immediate
 		amqp.Publishing{
-			AppId:       "tasks-rest-server",
-			ContentType: "application/x-encoding-gob", // XXX: We will revisit this in future episodes
-			Body:        b.Bytes(),
-			Timestamp:   time.Now(),
+			AppId:        "tasks-rest-server",
+			ContentType:  "application/x-encoding-gob", // XXX: We will revisit this in future episodes
+			Body:         b.Bytes(),
+			Timestamp:    time.Now(),
+			DeliveryMode: amqp.Persistent, // kept by the durable queue across broker restarts
 		})
 	if err != nil {
 		return internal.WrapErrorf(err, internal.ErrorCodeUnknown, "ch.Publish")
