@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -19,6 +20,19 @@ import (
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/elasticsearch"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/envvar"
 	redistask "github.com/MarioCarrion/todo-api-microservice-example/internal/redis"
+)
+
+const (
+	// handleTimeout is the longest a message waits for Elasticsearch. The client has no response timeout, without
+	// one a request that never gets a response blocks the consumer.
+	handleTimeout = 10 * time.Second
+
+	// consumerStopTimeout is the longest shutdown waits for the consuming goroutine to stop, and
+	// connectionCloseTimeout for the connection to close afterwards. Together they must be shorter than the time
+	// the process is given to stop ("stop_grace_period" in compose.common.yml), so a hang is logged as a timeout
+	// instead of the process being killed.
+	consumerStopTimeout    = 4 * time.Second
+	connectionCloseTimeout = 5 * time.Second
 )
 
 func main() {
@@ -72,7 +86,8 @@ func run(env string) (<-chan error, error) {
 		logger: logger,
 		rdb:    rdb,
 		task:   elasticsearch.NewTask(esClient),
-		done:   make(chan struct{}),
+		doneC:  make(chan struct{}),
+		closeC: make(chan struct{}),
 	}
 
 	// Subscribing before handling signals guarantees "srv.pubsub" is set when "Shutdown" runs.
@@ -96,22 +111,34 @@ func run(env string) (<-chan error, error) {
 
 		logger.Info("Shutdown signal received")
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
-		defer func() {
-			_ = logger.Sync()
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
+		err := srv.Shutdown(ctxTimeout) //nolint: contextcheck
 
-			rdb.Close()
-			stop()
-			cancel()
-			close(errC)
-		}()
+		// Buffered, so the close can still finish after timing out.
+		closeErrC := make(chan error, 1)
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
+		closeErr := internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "rdb.Close: timed out after %s",
+			connectionCloseTimeout)
+		if internal.WaitTimeout(func() { closeErrC <- closeRedis(rdb) }, connectionCloseTimeout) {
+			closeErr = <-closeErrC
+		}
+
+		err = errors.Join(err, closeErr)
+		if err == nil {
+			logger.Info("Shutdown completed")
+		}
+
+		_ = logger.Sync()
+
+		if err != nil {
 			errC <- err
 		}
 
-		logger.Info("Shutdown completed")
+		stop()
+		cancel()
+		close(errC)
 	}()
 
 	return errC, nil
@@ -122,7 +149,8 @@ type Server struct {
 	rdb    *redis.Client
 	pubsub *redis.PubSub
 	task   *elasticsearch.Task
-	done   chan struct{}
+	doneC  chan struct{} // closed by the consuming goroutine when it exits
+	closeC chan struct{} // closed by Shutdown when its deadline expires, it cancels the work still running
 }
 
 // ListenAndServe subscribes to the task channels and starts consuming messages in a new goroutine, it returns
@@ -137,10 +165,23 @@ func (s *Server) ListenAndServe() error {
 
 	s.pubsub = pubsub
 
-	ch := pubsub.Channel()
+	msgs := pubsub.Channel()
 
 	go func() {
-		for msg := range ch {
+		defer close(s.doneC)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		go func() {
+			select {
+			case <-s.closeC:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
+		for msg := range msgs {
 			s.logger.Info("Received message: " + msg.Channel)
 
 			// XXX: Instrumentation to be added in a future episode
@@ -156,7 +197,7 @@ func (s *Server) ListenAndServe() error {
 					continue
 				}
 
-				if err := s.task.Index(context.Background(), task); err != nil {
+				if err := s.index(ctx, task); err != nil {
 					s.logger.Info("Couldn't index task", zap.Error(err))
 
 					continue
@@ -172,7 +213,7 @@ func (s *Server) ListenAndServe() error {
 					continue
 				}
 
-				if err := s.task.Delete(context.Background(), id); err != nil {
+				if err := s.delete(ctx, id); err != nil {
 					s.logger.Info("Couldn't delete task", zap.Error(err))
 
 					continue
@@ -183,8 +224,6 @@ func (s *Server) ListenAndServe() error {
 		}
 
 		s.logger.Info("No more messages to consume. Exiting.")
-
-		s.done <- struct{}{}
 	}()
 
 	return nil
@@ -194,14 +233,45 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down server")
 
-	s.pubsub.Close()
+	// Closing waits for a reconnection in progress, it runs in the background so it doesn't keep shutdown from
+	// timing out. Closing the client afterwards stops it.
+	go func() {
+		_ = s.pubsub.Close()
+	}()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
-		case <-s.done:
-			return nil
-		}
+	// Messages already received are still handled, the consumer stops once they are. The work still running is
+	// canceled only when the deadline expires.
+	select {
+	case <-ctx.Done():
+		close(s.closeC)
+
+		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "consumer did not stop in time")
+	case <-s.doneC:
+		return nil
 	}
+}
+
+// index indexes the task, waiting at most handleTimeout for Elasticsearch.
+func (s *Server) index(ctx context.Context, task internaldomain.Task) error {
+	ctx, cancel := context.WithTimeout(ctx, handleTimeout)
+	defer cancel()
+
+	return s.task.Index(ctx, task)
+}
+
+// delete deletes the task, waiting at most handleTimeout for Elasticsearch.
+func (s *Server) delete(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, handleTimeout)
+	defer cancel()
+
+	return s.task.Delete(ctx, id)
+}
+
+// closeRedis closes the client, keeping the cause when it fails.
+func closeRedis(rdb *redis.Client) error {
+	if err := rdb.Close(); err != nil {
+		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "rdb.Close")
+	}
+
+	return nil
 }
