@@ -53,7 +53,7 @@ func (p Priority) Validate() error {
 		return nil
 	}
 
-	return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "unknown value")
+	return internal.NewErrorf(internal.ErrorCodeInvalidArgument, "unknown priority value")
 }
 
 // MarshalJSON ...

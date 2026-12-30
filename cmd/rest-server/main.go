@@ -253,28 +253,15 @@ func newServer(conf serverConfig) (*http.Server, error) {
 
 	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(fsys))))
 
-	strictHandler := rest.NewStrictHandler(taskHandler, nil)
+	strictHandler := rest.NewStrictHandlerWithOptions(taskHandler, nil, rest.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  rest.RequestErrorHandler(conf.Logger),
+		ResponseErrorHandlerFunc: rest.ErrorHandler(conf.Logger),
+	})
 
 	options := rest.StdHTTPServerOptions{
-		BaseRouter:  router,
-		Middlewares: conf.Middlewares,
-		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
-			switch {
-			case errors.Is(err, context.Canceled):
-				// Client canceled the request; treat as a bad request from the client's perspective.
-				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-			case errors.Is(err, context.DeadlineExceeded):
-				// Request timed out; indicate a gateway timeout.
-				http.Error(w, http.StatusText(http.StatusGatewayTimeout), http.StatusGatewayTimeout)
-			default:
-				// Log internal error details but do not expose them to the client.
-				if conf.Logger != nil {
-					conf.Logger.Error("request failed", zap.Error(err))
-				}
-
-				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-			}
-		},
+		BaseRouter:       router,
+		Middlewares:      conf.Middlewares,
+		ErrorHandlerFunc: rest.ErrorHandler(conf.Logger),
 	}
 
 	handler := rest.HandlerWithOptions(strictHandler, options)

@@ -56,7 +56,7 @@ func (t *TaskHandler) CreateTask(ctx context.Context, req CreateTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
 		}
 
 		return CreateTask500JSONResponse{Error: t.internalError("CreateTask", err)}, nil
@@ -150,7 +150,7 @@ func (t *TaskHandler) UpdateTask(ctx context.Context, req UpdateTaskRequestObjec
 	}); err != nil {
 		code := errorCode(err)
 		if code == internal.ErrorCodeInvalidArgument {
-			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
 		}
 
 		if code == internal.ErrorCodeNotFound {
@@ -179,7 +179,7 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: err.Error()}}, nil
+			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
 		}
 
 		return SearchTask500JSONResponse{Error: t.internalError("SearchTask", err)}, nil
