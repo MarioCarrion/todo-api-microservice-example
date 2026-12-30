@@ -21,7 +21,20 @@ import (
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/rabbitmq"
 )
 
-const rabbitMQConsumerName = "elasticsearch-indexer"
+const (
+	rabbitMQConsumerName = "elasticsearch-indexer"
+
+	// handleTimeout is the longest a message waits for Elasticsearch. The client has no response timeout, without
+	// one a request that never gets a response blocks the consumer.
+	handleTimeout = 10 * time.Second
+
+	// consumerStopTimeout is the longest shutdown waits for the consuming goroutine to stop, and
+	// connectionCloseTimeout for the connection to close afterwards. Together they must be shorter than the time
+	// the process is given to stop ("stop_grace_period" in compose.common.yml), so a hang is logged as a timeout
+	// instead of the process being killed.
+	consumerStopTimeout    = 4 * time.Second
+	connectionCloseTimeout = 5 * time.Second
+)
 
 func main() {
 	var env string
@@ -74,7 +87,8 @@ func run(env string) (<-chan error, error) {
 		logger: logger,
 		rmq:    rmq,
 		task:   elasticsearch.NewTask(esClient),
-		done:   make(chan struct{}),
+		doneC:  make(chan struct{}),
+		closeC: make(chan struct{}),
 	}
 
 	errC := make(chan error, 1)
@@ -89,22 +103,34 @@ func run(env string) (<-chan error, error) {
 
 		logger.Info("Shutdown signal received")
 
-		ctxTimeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
-		defer func() {
-			_ = logger.Sync()
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
+		err := srv.Shutdown(ctxTimeout) //nolint: contextcheck
 
-			rmq.Close()
-			stop()
-			cancel()
-			close(errC)
-		}()
+		// Buffered, so the close can still finish after timing out.
+		closeErrC := make(chan error, 1)
 
-		if err := srv.Shutdown(ctxTimeout); err != nil { //nolint: contextcheck
+		closeErr := internaldomain.NewErrorf(internaldomain.ErrorCodeUnknown, "rmq.Close: timed out after %s",
+			connectionCloseTimeout)
+		if internal.WaitTimeout(func() { closeErrC <- rmq.Close() }, connectionCloseTimeout) {
+			closeErr = <-closeErrC
+		}
+
+		err = errors.Join(err, closeErr)
+		if err == nil {
+			logger.Info("Shutdown completed")
+		}
+
+		_ = logger.Sync()
+
+		if err != nil {
 			errC <- err
 		}
 
-		logger.Info("Shutdown completed")
+		stop()
+		cancel()
+		close(errC)
 	}()
 
 	go func() {
@@ -122,7 +148,8 @@ type Server struct {
 	logger *zap.Logger
 	rmq    *internal.RabbitMQ
 	task   *elasticsearch.Task
-	done   chan struct{}
+	doneC  chan struct{} // closed by the consuming goroutine when it exits
+	closeC chan struct{} // closed by Shutdown, it cancels the Elasticsearch request still running
 }
 
 // ListenAndServe ...
@@ -165,12 +192,25 @@ func (s *Server) ListenAndServe() error {
 	}
 
 	go func() {
+		defer close(s.doneC)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		go func() {
+			select {
+			case <-s.closeC:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
 		for msg := range msgs {
 			s.logger.Info("Received message: " + msg.RoutingKey)
 
 			// XXX: Instrumentation to be added in a future episode
 
-			switch err := s.handle(msg.RoutingKey, msg.Body); {
+			switch err := s.handle(ctx, msg.RoutingKey, msg.Body); {
 			case err == nil:
 				s.logger.Info("Acking :)")
 
@@ -188,8 +228,6 @@ func (s *Server) ListenAndServe() error {
 		}
 
 		s.logger.Info("No more messages to consume. Exiting.")
-
-		s.done <- struct{}{}
 	}()
 
 	return nil
@@ -199,21 +237,24 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down server")
 
+	close(s.closeC)
+
 	_ = s.rmq.Channel.Cancel(rabbitMQConsumerName, false)
 
-	for {
-		select {
-		case <-ctx.Done():
-			return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "context.Done")
-		case <-s.done:
-			return nil
-		}
+	select {
+	case <-ctx.Done():
+		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "consumer did not stop in time")
+	case <-s.doneC:
+		return nil
 	}
 }
 
 // handle processes a message, errors with code ErrorCodeInvalidArgument indicate the message will fail every
 // time it is processed and must not be requeued.
-func (s *Server) handle(routingKey string, body []byte) error {
+func (s *Server) handle(ctx context.Context, routingKey string, body []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, handleTimeout)
+	defer cancel()
+
 	// XXX: We will revisit defining these topics in a better way in future episodes
 	switch routingKey {
 	case rabbitmq.TaskCreatedMessageType, rabbitmq.TaskUpdatedMessageType:
@@ -222,7 +263,7 @@ func (s *Server) handle(routingKey string, body []byte) error {
 			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeInvalidArgument, "decodeTask")
 		}
 
-		if err := s.task.Index(context.Background(), task); err != nil {
+		if err := s.task.Index(ctx, task); err != nil {
 			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Index")
 		}
 	case rabbitmq.TaskDeletedMessageType:
@@ -231,7 +272,7 @@ func (s *Server) handle(routingKey string, body []byte) error {
 			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeInvalidArgument, "decodeID")
 		}
 
-		if err := s.task.Delete(context.Background(), id); err != nil {
+		if err := s.task.Delete(ctx, id); err != nil {
 			return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "task.Delete")
 		}
 	default:

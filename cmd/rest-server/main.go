@@ -183,13 +183,13 @@ func run(env, address string) (<-chan error, error) {
 		cancelRequests()
 		srv.Close()
 
-		if !waitTimeout(requests.Wait, requestsWaitTimeout) {
+		if !internal.WaitTimeout(requests.Wait, requestsWaitTimeout) {
 			logger.Error("Waiting for requests: timed out", zap.Duration("timeout", requestsWaitTimeout))
 		}
 
 		// Closing waits for the connections to be cleaned up, for one used by a canceled query that can take as long
 		// as the database takes to respond.
-		if !waitTimeout(pool.Close, poolCloseTimeout) {
+		if !internal.WaitTimeout(pool.Close, poolCloseTimeout) {
 			logger.Error("Closing database pool: timed out", zap.Duration("timeout", poolCloseTimeout))
 		}
 
@@ -295,25 +295,4 @@ func newServer(conf serverConfig) (*http.Server, error) {
 		WriteTimeout:      1 * time.Second,
 		IdleTimeout:       1 * time.Second,
 	}, nil
-}
-
-// waitTimeout calls fn and waits at most timeout for it to return, it reports whether it did. fn keeps running in
-// the background when it doesn't.
-func waitTimeout(fn func(), timeout time.Duration) bool {
-	doneC := make(chan struct{})
-
-	go func() {
-		fn()
-		close(doneC)
-	}()
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-doneC:
-		return true
-	case <-timer.C:
-		return false
-	}
 }
