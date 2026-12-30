@@ -110,6 +110,14 @@ func TestErrorMessages(t *testing.T) {
 			message: "unknown priority value",
 		},
 		{
+			name:    "body: priority of the wrong type",
+			method:  http.MethodPost,
+			target:  "/tasks",
+			body:    `{"description":"x","priority":5}`,
+			status:  http.StatusBadRequest,
+			message: "invalid request body",
+		},
+		{
 			name:    "path: malformed id on read",
 			method:  http.MethodGet,
 			target:  "/tasks/abc",

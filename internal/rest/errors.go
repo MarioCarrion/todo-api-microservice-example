@@ -44,18 +44,27 @@ func requestBodyMessage(err error) string {
 	}
 
 	if ierr, ok := errors.AsType[*internal.Error](err); ok && ierr.Code() == internal.ErrorCodeInvalidArgument {
-		return rootMessage(ierr)
+		if msg, ok := rootMessage(ierr); ok {
+			return msg
+		}
 	}
 
 	return "invalid request body"
 }
 
-// rootMessage returns the message of the innermost internal.Error in err, the one that says why it happened.
-func rootMessage(err *internal.Error) string {
+// rootMessage returns the message of the innermost internal.Error in err when it wraps no other error, that is when
+// it was created to say why the request is invalid. An internal.Error wrapping another error, for example one from
+// encoding/json, names the operation that failed instead, which must not be sent to clients.
+func rootMessage(err *internal.Error) (string, bool) {
 	for {
-		next, ok := errors.AsType[*internal.Error](err.Unwrap())
+		orig := err.Unwrap()
+		if orig == nil {
+			return err.Message(), true
+		}
+
+		next, ok := errors.AsType[*internal.Error](orig)
 		if !ok {
-			return err.Message()
+			return "", false
 		}
 
 		err = next
