@@ -239,7 +239,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	close(s.closeC)
 
-	_ = s.rmq.Channel.Cancel(rabbitMQConsumerName, false)
+	// Canceling waits for the broker to acknowledge it, it runs in the background so a broker that stops
+	// answering doesn't keep shutdown from timing out. Closing the connection afterwards stops it.
+	go func() {
+		_ = s.rmq.Channel.Cancel(rabbitMQConsumerName, false)
+	}()
 
 	select {
 	case <-ctx.Done():

@@ -235,7 +235,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	close(s.closeC)
 
-	_ = s.pubsub.Close()
+	// Closing waits for a reconnection in progress, it runs in the background so it doesn't keep shutdown from
+	// timing out. Closing the client afterwards stops it.
+	go func() {
+		_ = s.pubsub.Close()
+	}()
 
 	select {
 	case <-ctx.Done():
