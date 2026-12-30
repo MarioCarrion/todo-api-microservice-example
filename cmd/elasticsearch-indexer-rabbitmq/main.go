@@ -149,7 +149,7 @@ type Server struct {
 	rmq    *internal.RabbitMQ
 	task   *elasticsearch.Task
 	doneC  chan struct{} // closed by the consuming goroutine when it exits
-	closeC chan struct{} // closed by Shutdown, it cancels the Elasticsearch request still running
+	closeC chan struct{} // closed by Shutdown when its deadline expires, it cancels the work still running
 }
 
 // ListenAndServe ...
@@ -237,16 +237,18 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down server")
 
-	close(s.closeC)
-
 	// Canceling waits for the broker to acknowledge it, it runs in the background so a broker that stops
 	// answering doesn't keep shutdown from timing out. Closing the connection afterwards stops it.
 	go func() {
 		_ = s.rmq.Channel.Cancel(rabbitMQConsumerName, false)
 	}()
 
+	// Messages already received are still handled, the consumer stops once they are. The work still running is
+	// canceled only when the deadline expires.
 	select {
 	case <-ctx.Done():
+		close(s.closeC)
+
 		return internaldomain.WrapErrorf(ctx.Err(), internaldomain.ErrorCodeUnknown, "consumer did not stop in time")
 	case <-s.doneC:
 		return nil
