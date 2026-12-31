@@ -91,7 +91,7 @@ func (t *TaskHandler) DeleteTask(ctx context.Context, request DeleteTaskRequestO
 			return DeleteTask404Response{}, nil
 		}
 
-		return DeleteTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("DeleteTask", err)}}, nil
+		return DeleteTask500JSONResponse{Error: t.internalError("DeleteTask", err)}, nil
 	}
 
 	return DeleteTask200Response{}, nil
@@ -104,12 +104,12 @@ func (t *TaskHandler) ReadTask(ctx context.Context, request ReadTaskRequestObjec
 			return ReadTask404Response{}, nil
 		}
 
-		return ReadTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("ReadTask", err)}}, nil
+		return ReadTask500JSONResponse{Error: t.internalError("ReadTask", err)}, nil
 	}
 
 	id, err := uuid.Parse(task.ID)
 	if err != nil {
-		return ReadTask500JSONResponse{ErrorResponseJSONResponse{Error: t.internalError("ReadTask: uuid.Parse", err)}}, nil
+		return ReadTask500JSONResponse{Error: t.internalError("ReadTask: uuid.Parse", err)}, nil
 	}
 
 	resp := ReadTask200JSONResponse{ReadTasksResponseJSONResponse{

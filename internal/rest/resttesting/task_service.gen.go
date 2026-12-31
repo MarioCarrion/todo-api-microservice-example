@@ -12,11 +12,8 @@ import (
 type FakeTaskService struct {
 	ByStub        func(context.Context, internal.SearchParams) (internal.SearchResults, error)
 	byMutex       sync.RWMutex
-	byArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}
-	byReturns struct {
+	byArgsForCall []FakeTaskServiceByArgs
+	byReturns     struct {
 		result1 internal.SearchResults
 		result2 error
 	}
@@ -26,11 +23,8 @@ type FakeTaskService struct {
 	}
 	ByIDStub        func(context.Context, string) (internal.Task, error)
 	byIDMutex       sync.RWMutex
-	byIDArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	byIDReturns struct {
+	byIDArgsForCall []FakeTaskServiceByIDArgs
+	byIDReturns     struct {
 		result1 internal.Task
 		result2 error
 	}
@@ -40,11 +34,8 @@ type FakeTaskService struct {
 	}
 	CreateStub        func(context.Context, internal.CreateParams) (internal.Task, error)
 	createMutex       sync.RWMutex
-	createArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.CreateParams
-	}
-	createReturns struct {
+	createArgsForCall []FakeTaskServiceCreateArgs
+	createReturns     struct {
 		result1 internal.Task
 		result2 error
 	}
@@ -54,11 +45,8 @@ type FakeTaskService struct {
 	}
 	DeleteStub        func(context.Context, string) error
 	deleteMutex       sync.RWMutex
-	deleteArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	deleteReturns struct {
+	deleteArgsForCall []FakeTaskServiceDeleteArgs
+	deleteReturns     struct {
 		result1 error
 	}
 	deleteReturnsOnCall map[int]struct {
@@ -66,28 +54,53 @@ type FakeTaskService struct {
 	}
 	UpdateStub        func(context.Context, string, internal.UpdateParams) error
 	updateMutex       sync.RWMutex
-	updateArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-		arg3 internal.UpdateParams
-	}
-	updateReturns struct {
+	updateArgsForCall []FakeTaskServiceUpdateArgs
+	updateReturns     struct {
 		result1 error
 	}
 	updateReturnsOnCall map[int]struct {
 		result1 error
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
+}
+
+// FakeTaskServiceByArgs holds the arguments of one call to By.
+type FakeTaskServiceByArgs struct {
+	Arg1 context.Context
+	Arg2 internal.SearchParams
+}
+
+// FakeTaskServiceByIDArgs holds the arguments of one call to ByID.
+type FakeTaskServiceByIDArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeTaskServiceCreateArgs holds the arguments of one call to Create.
+type FakeTaskServiceCreateArgs struct {
+	Arg1 context.Context
+	Arg2 internal.CreateParams
+}
+
+// FakeTaskServiceDeleteArgs holds the arguments of one call to Delete.
+type FakeTaskServiceDeleteArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeTaskServiceUpdateArgs holds the arguments of one call to Update.
+type FakeTaskServiceUpdateArgs struct {
+	Arg1 context.Context
+	Arg2 string
+	Arg3 internal.UpdateParams
 }
 
 func (fake *FakeTaskService) By(arg1 context.Context, arg2 internal.SearchParams) (internal.SearchResults, error) {
 	fake.byMutex.Lock()
 	ret, specificReturn := fake.byReturnsOnCall[len(fake.byArgsForCall)]
-	fake.byArgsForCall = append(fake.byArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}{arg1, arg2})
+	fake.byArgsForCall = append(fake.byArgsForCall, FakeTaskServiceByArgs{arg1, arg2})
 	stub := fake.ByStub
 	fakeReturns := fake.byReturns
 	fake.recordInvocation("By", []interface{}{arg1, arg2})
@@ -117,7 +130,15 @@ func (fake *FakeTaskService) ByArgsForCall(i int) (context.Context, internal.Sea
 	fake.byMutex.RLock()
 	defer fake.byMutex.RUnlock()
 	argsForCall := fake.byArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskService) ByArgs() []FakeTaskServiceByArgs {
+	fake.byMutex.RLock()
+	defer fake.byMutex.RUnlock()
+	args := make([]FakeTaskServiceByArgs, len(fake.byArgsForCall))
+	copy(args, fake.byArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskService) ByReturns(result1 internal.SearchResults, result2 error) {
@@ -149,10 +170,7 @@ func (fake *FakeTaskService) ByReturnsOnCall(i int, result1 internal.SearchResul
 func (fake *FakeTaskService) ByID(arg1 context.Context, arg2 string) (internal.Task, error) {
 	fake.byIDMutex.Lock()
 	ret, specificReturn := fake.byIDReturnsOnCall[len(fake.byIDArgsForCall)]
-	fake.byIDArgsForCall = append(fake.byIDArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.byIDArgsForCall = append(fake.byIDArgsForCall, FakeTaskServiceByIDArgs{arg1, arg2})
 	stub := fake.ByIDStub
 	fakeReturns := fake.byIDReturns
 	fake.recordInvocation("ByID", []interface{}{arg1, arg2})
@@ -182,7 +200,15 @@ func (fake *FakeTaskService) ByIDArgsForCall(i int) (context.Context, string) {
 	fake.byIDMutex.RLock()
 	defer fake.byIDMutex.RUnlock()
 	argsForCall := fake.byIDArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskService) ByIDArgs() []FakeTaskServiceByIDArgs {
+	fake.byIDMutex.RLock()
+	defer fake.byIDMutex.RUnlock()
+	args := make([]FakeTaskServiceByIDArgs, len(fake.byIDArgsForCall))
+	copy(args, fake.byIDArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskService) ByIDReturns(result1 internal.Task, result2 error) {
@@ -214,10 +240,7 @@ func (fake *FakeTaskService) ByIDReturnsOnCall(i int, result1 internal.Task, res
 func (fake *FakeTaskService) Create(arg1 context.Context, arg2 internal.CreateParams) (internal.Task, error) {
 	fake.createMutex.Lock()
 	ret, specificReturn := fake.createReturnsOnCall[len(fake.createArgsForCall)]
-	fake.createArgsForCall = append(fake.createArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.CreateParams
-	}{arg1, arg2})
+	fake.createArgsForCall = append(fake.createArgsForCall, FakeTaskServiceCreateArgs{arg1, arg2})
 	stub := fake.CreateStub
 	fakeReturns := fake.createReturns
 	fake.recordInvocation("Create", []interface{}{arg1, arg2})
@@ -247,7 +270,15 @@ func (fake *FakeTaskService) CreateArgsForCall(i int) (context.Context, internal
 	fake.createMutex.RLock()
 	defer fake.createMutex.RUnlock()
 	argsForCall := fake.createArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskService) CreateArgs() []FakeTaskServiceCreateArgs {
+	fake.createMutex.RLock()
+	defer fake.createMutex.RUnlock()
+	args := make([]FakeTaskServiceCreateArgs, len(fake.createArgsForCall))
+	copy(args, fake.createArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskService) CreateReturns(result1 internal.Task, result2 error) {
@@ -279,10 +310,7 @@ func (fake *FakeTaskService) CreateReturnsOnCall(i int, result1 internal.Task, r
 func (fake *FakeTaskService) Delete(arg1 context.Context, arg2 string) error {
 	fake.deleteMutex.Lock()
 	ret, specificReturn := fake.deleteReturnsOnCall[len(fake.deleteArgsForCall)]
-	fake.deleteArgsForCall = append(fake.deleteArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.deleteArgsForCall = append(fake.deleteArgsForCall, FakeTaskServiceDeleteArgs{arg1, arg2})
 	stub := fake.DeleteStub
 	fakeReturns := fake.deleteReturns
 	fake.recordInvocation("Delete", []interface{}{arg1, arg2})
@@ -312,7 +340,15 @@ func (fake *FakeTaskService) DeleteArgsForCall(i int) (context.Context, string) 
 	fake.deleteMutex.RLock()
 	defer fake.deleteMutex.RUnlock()
 	argsForCall := fake.deleteArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskService) DeleteArgs() []FakeTaskServiceDeleteArgs {
+	fake.deleteMutex.RLock()
+	defer fake.deleteMutex.RUnlock()
+	args := make([]FakeTaskServiceDeleteArgs, len(fake.deleteArgsForCall))
+	copy(args, fake.deleteArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskService) DeleteReturns(result1 error) {
@@ -341,11 +377,7 @@ func (fake *FakeTaskService) DeleteReturnsOnCall(i int, result1 error) {
 func (fake *FakeTaskService) Update(arg1 context.Context, arg2 string, arg3 internal.UpdateParams) error {
 	fake.updateMutex.Lock()
 	ret, specificReturn := fake.updateReturnsOnCall[len(fake.updateArgsForCall)]
-	fake.updateArgsForCall = append(fake.updateArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-		arg3 internal.UpdateParams
-	}{arg1, arg2, arg3})
+	fake.updateArgsForCall = append(fake.updateArgsForCall, FakeTaskServiceUpdateArgs{arg1, arg2, arg3})
 	stub := fake.UpdateStub
 	fakeReturns := fake.updateReturns
 	fake.recordInvocation("Update", []interface{}{arg1, arg2, arg3})
@@ -375,7 +407,15 @@ func (fake *FakeTaskService) UpdateArgsForCall(i int) (context.Context, string, 
 	fake.updateMutex.RLock()
 	defer fake.updateMutex.RUnlock()
 	argsForCall := fake.updateArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
+	return argsForCall.Arg1, argsForCall.Arg2, argsForCall.Arg3
+}
+
+func (fake *FakeTaskService) UpdateArgs() []FakeTaskServiceUpdateArgs {
+	fake.updateMutex.RLock()
+	defer fake.updateMutex.RUnlock()
+	args := make([]FakeTaskServiceUpdateArgs, len(fake.updateArgsForCall))
+	copy(args, fake.updateArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskService) UpdateReturns(result1 error) {
@@ -411,9 +451,18 @@ func (fake *FakeTaskService) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
+func (fake *FakeTaskService) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *FakeTaskService) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}

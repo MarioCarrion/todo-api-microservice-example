@@ -12,11 +12,8 @@ import (
 type FakeSearchableTaskStore struct {
 	DeleteStub        func(context.Context, string) error
 	deleteMutex       sync.RWMutex
-	deleteArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	deleteReturns struct {
+	deleteArgsForCall []FakeSearchableTaskStoreDeleteArgs
+	deleteReturns     struct {
 		result1 error
 	}
 	deleteReturnsOnCall map[int]struct {
@@ -24,11 +21,8 @@ type FakeSearchableTaskStore struct {
 	}
 	IndexStub        func(context.Context, internal.Task) error
 	indexMutex       sync.RWMutex
-	indexArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}
-	indexReturns struct {
+	indexArgsForCall []FakeSearchableTaskStoreIndexArgs
+	indexReturns     struct {
 		result1 error
 	}
 	indexReturnsOnCall map[int]struct {
@@ -36,11 +30,8 @@ type FakeSearchableTaskStore struct {
 	}
 	SearchStub        func(context.Context, internal.SearchParams) (internal.SearchResults, error)
 	searchMutex       sync.RWMutex
-	searchArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}
-	searchReturns struct {
+	searchArgsForCall []FakeSearchableTaskStoreSearchArgs
+	searchReturns     struct {
 		result1 internal.SearchResults
 		result2 error
 	}
@@ -49,16 +40,32 @@ type FakeSearchableTaskStore struct {
 		result2 error
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
+}
+
+// FakeSearchableTaskStoreDeleteArgs holds the arguments of one call to Delete.
+type FakeSearchableTaskStoreDeleteArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeSearchableTaskStoreIndexArgs holds the arguments of one call to Index.
+type FakeSearchableTaskStoreIndexArgs struct {
+	Arg1 context.Context
+	Arg2 internal.Task
+}
+
+// FakeSearchableTaskStoreSearchArgs holds the arguments of one call to Search.
+type FakeSearchableTaskStoreSearchArgs struct {
+	Arg1 context.Context
+	Arg2 internal.SearchParams
 }
 
 func (fake *FakeSearchableTaskStore) Delete(arg1 context.Context, arg2 string) error {
 	fake.deleteMutex.Lock()
 	ret, specificReturn := fake.deleteReturnsOnCall[len(fake.deleteArgsForCall)]
-	fake.deleteArgsForCall = append(fake.deleteArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.deleteArgsForCall = append(fake.deleteArgsForCall, FakeSearchableTaskStoreDeleteArgs{arg1, arg2})
 	stub := fake.DeleteStub
 	fakeReturns := fake.deleteReturns
 	fake.recordInvocation("Delete", []interface{}{arg1, arg2})
@@ -88,7 +95,15 @@ func (fake *FakeSearchableTaskStore) DeleteArgsForCall(i int) (context.Context, 
 	fake.deleteMutex.RLock()
 	defer fake.deleteMutex.RUnlock()
 	argsForCall := fake.deleteArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeSearchableTaskStore) DeleteArgs() []FakeSearchableTaskStoreDeleteArgs {
+	fake.deleteMutex.RLock()
+	defer fake.deleteMutex.RUnlock()
+	args := make([]FakeSearchableTaskStoreDeleteArgs, len(fake.deleteArgsForCall))
+	copy(args, fake.deleteArgsForCall)
+	return args
 }
 
 func (fake *FakeSearchableTaskStore) DeleteReturns(result1 error) {
@@ -117,10 +132,7 @@ func (fake *FakeSearchableTaskStore) DeleteReturnsOnCall(i int, result1 error) {
 func (fake *FakeSearchableTaskStore) Index(arg1 context.Context, arg2 internal.Task) error {
 	fake.indexMutex.Lock()
 	ret, specificReturn := fake.indexReturnsOnCall[len(fake.indexArgsForCall)]
-	fake.indexArgsForCall = append(fake.indexArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}{arg1, arg2})
+	fake.indexArgsForCall = append(fake.indexArgsForCall, FakeSearchableTaskStoreIndexArgs{arg1, arg2})
 	stub := fake.IndexStub
 	fakeReturns := fake.indexReturns
 	fake.recordInvocation("Index", []interface{}{arg1, arg2})
@@ -150,7 +162,15 @@ func (fake *FakeSearchableTaskStore) IndexArgsForCall(i int) (context.Context, i
 	fake.indexMutex.RLock()
 	defer fake.indexMutex.RUnlock()
 	argsForCall := fake.indexArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeSearchableTaskStore) IndexArgs() []FakeSearchableTaskStoreIndexArgs {
+	fake.indexMutex.RLock()
+	defer fake.indexMutex.RUnlock()
+	args := make([]FakeSearchableTaskStoreIndexArgs, len(fake.indexArgsForCall))
+	copy(args, fake.indexArgsForCall)
+	return args
 }
 
 func (fake *FakeSearchableTaskStore) IndexReturns(result1 error) {
@@ -179,10 +199,7 @@ func (fake *FakeSearchableTaskStore) IndexReturnsOnCall(i int, result1 error) {
 func (fake *FakeSearchableTaskStore) Search(arg1 context.Context, arg2 internal.SearchParams) (internal.SearchResults, error) {
 	fake.searchMutex.Lock()
 	ret, specificReturn := fake.searchReturnsOnCall[len(fake.searchArgsForCall)]
-	fake.searchArgsForCall = append(fake.searchArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}{arg1, arg2})
+	fake.searchArgsForCall = append(fake.searchArgsForCall, FakeSearchableTaskStoreSearchArgs{arg1, arg2})
 	stub := fake.SearchStub
 	fakeReturns := fake.searchReturns
 	fake.recordInvocation("Search", []interface{}{arg1, arg2})
@@ -212,7 +229,15 @@ func (fake *FakeSearchableTaskStore) SearchArgsForCall(i int) (context.Context, 
 	fake.searchMutex.RLock()
 	defer fake.searchMutex.RUnlock()
 	argsForCall := fake.searchArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeSearchableTaskStore) SearchArgs() []FakeSearchableTaskStoreSearchArgs {
+	fake.searchMutex.RLock()
+	defer fake.searchMutex.RUnlock()
+	args := make([]FakeSearchableTaskStoreSearchArgs, len(fake.searchArgsForCall))
+	copy(args, fake.searchArgsForCall)
+	return args
 }
 
 func (fake *FakeSearchableTaskStore) SearchReturns(result1 internal.SearchResults, result2 error) {
@@ -251,9 +276,18 @@ func (fake *FakeSearchableTaskStore) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
+func (fake *FakeSearchableTaskStore) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *FakeSearchableTaskStore) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}

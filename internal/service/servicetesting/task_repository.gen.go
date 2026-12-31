@@ -12,11 +12,8 @@ import (
 type FakeTaskRepository struct {
 	CreateStub        func(context.Context, internal.CreateParams) (internal.Task, error)
 	createMutex       sync.RWMutex
-	createArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.CreateParams
-	}
-	createReturns struct {
+	createArgsForCall []FakeTaskRepositoryCreateArgs
+	createReturns     struct {
 		result1 internal.Task
 		result2 error
 	}
@@ -26,11 +23,8 @@ type FakeTaskRepository struct {
 	}
 	DeleteStub        func(context.Context, string) error
 	deleteMutex       sync.RWMutex
-	deleteArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	deleteReturns struct {
+	deleteArgsForCall []FakeTaskRepositoryDeleteArgs
+	deleteReturns     struct {
 		result1 error
 	}
 	deleteReturnsOnCall map[int]struct {
@@ -38,11 +32,8 @@ type FakeTaskRepository struct {
 	}
 	FindStub        func(context.Context, string) (internal.Task, error)
 	findMutex       sync.RWMutex
-	findArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	findReturns struct {
+	findArgsForCall []FakeTaskRepositoryFindArgs
+	findReturns     struct {
 		result1 internal.Task
 		result2 error
 	}
@@ -52,28 +43,47 @@ type FakeTaskRepository struct {
 	}
 	UpdateStub        func(context.Context, string, internal.UpdateParams) error
 	updateMutex       sync.RWMutex
-	updateArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-		arg3 internal.UpdateParams
-	}
-	updateReturns struct {
+	updateArgsForCall []FakeTaskRepositoryUpdateArgs
+	updateReturns     struct {
 		result1 error
 	}
 	updateReturnsOnCall map[int]struct {
 		result1 error
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
+}
+
+// FakeTaskRepositoryCreateArgs holds the arguments of one call to Create.
+type FakeTaskRepositoryCreateArgs struct {
+	Arg1 context.Context
+	Arg2 internal.CreateParams
+}
+
+// FakeTaskRepositoryDeleteArgs holds the arguments of one call to Delete.
+type FakeTaskRepositoryDeleteArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeTaskRepositoryFindArgs holds the arguments of one call to Find.
+type FakeTaskRepositoryFindArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeTaskRepositoryUpdateArgs holds the arguments of one call to Update.
+type FakeTaskRepositoryUpdateArgs struct {
+	Arg1 context.Context
+	Arg2 string
+	Arg3 internal.UpdateParams
 }
 
 func (fake *FakeTaskRepository) Create(arg1 context.Context, arg2 internal.CreateParams) (internal.Task, error) {
 	fake.createMutex.Lock()
 	ret, specificReturn := fake.createReturnsOnCall[len(fake.createArgsForCall)]
-	fake.createArgsForCall = append(fake.createArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.CreateParams
-	}{arg1, arg2})
+	fake.createArgsForCall = append(fake.createArgsForCall, FakeTaskRepositoryCreateArgs{arg1, arg2})
 	stub := fake.CreateStub
 	fakeReturns := fake.createReturns
 	fake.recordInvocation("Create", []interface{}{arg1, arg2})
@@ -103,7 +113,15 @@ func (fake *FakeTaskRepository) CreateArgsForCall(i int) (context.Context, inter
 	fake.createMutex.RLock()
 	defer fake.createMutex.RUnlock()
 	argsForCall := fake.createArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskRepository) CreateArgs() []FakeTaskRepositoryCreateArgs {
+	fake.createMutex.RLock()
+	defer fake.createMutex.RUnlock()
+	args := make([]FakeTaskRepositoryCreateArgs, len(fake.createArgsForCall))
+	copy(args, fake.createArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskRepository) CreateReturns(result1 internal.Task, result2 error) {
@@ -135,10 +153,7 @@ func (fake *FakeTaskRepository) CreateReturnsOnCall(i int, result1 internal.Task
 func (fake *FakeTaskRepository) Delete(arg1 context.Context, arg2 string) error {
 	fake.deleteMutex.Lock()
 	ret, specificReturn := fake.deleteReturnsOnCall[len(fake.deleteArgsForCall)]
-	fake.deleteArgsForCall = append(fake.deleteArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.deleteArgsForCall = append(fake.deleteArgsForCall, FakeTaskRepositoryDeleteArgs{arg1, arg2})
 	stub := fake.DeleteStub
 	fakeReturns := fake.deleteReturns
 	fake.recordInvocation("Delete", []interface{}{arg1, arg2})
@@ -168,7 +183,15 @@ func (fake *FakeTaskRepository) DeleteArgsForCall(i int) (context.Context, strin
 	fake.deleteMutex.RLock()
 	defer fake.deleteMutex.RUnlock()
 	argsForCall := fake.deleteArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskRepository) DeleteArgs() []FakeTaskRepositoryDeleteArgs {
+	fake.deleteMutex.RLock()
+	defer fake.deleteMutex.RUnlock()
+	args := make([]FakeTaskRepositoryDeleteArgs, len(fake.deleteArgsForCall))
+	copy(args, fake.deleteArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskRepository) DeleteReturns(result1 error) {
@@ -197,10 +220,7 @@ func (fake *FakeTaskRepository) DeleteReturnsOnCall(i int, result1 error) {
 func (fake *FakeTaskRepository) Find(arg1 context.Context, arg2 string) (internal.Task, error) {
 	fake.findMutex.Lock()
 	ret, specificReturn := fake.findReturnsOnCall[len(fake.findArgsForCall)]
-	fake.findArgsForCall = append(fake.findArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.findArgsForCall = append(fake.findArgsForCall, FakeTaskRepositoryFindArgs{arg1, arg2})
 	stub := fake.FindStub
 	fakeReturns := fake.findReturns
 	fake.recordInvocation("Find", []interface{}{arg1, arg2})
@@ -230,7 +250,15 @@ func (fake *FakeTaskRepository) FindArgsForCall(i int) (context.Context, string)
 	fake.findMutex.RLock()
 	defer fake.findMutex.RUnlock()
 	argsForCall := fake.findArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskRepository) FindArgs() []FakeTaskRepositoryFindArgs {
+	fake.findMutex.RLock()
+	defer fake.findMutex.RUnlock()
+	args := make([]FakeTaskRepositoryFindArgs, len(fake.findArgsForCall))
+	copy(args, fake.findArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskRepository) FindReturns(result1 internal.Task, result2 error) {
@@ -262,11 +290,7 @@ func (fake *FakeTaskRepository) FindReturnsOnCall(i int, result1 internal.Task, 
 func (fake *FakeTaskRepository) Update(arg1 context.Context, arg2 string, arg3 internal.UpdateParams) error {
 	fake.updateMutex.Lock()
 	ret, specificReturn := fake.updateReturnsOnCall[len(fake.updateArgsForCall)]
-	fake.updateArgsForCall = append(fake.updateArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-		arg3 internal.UpdateParams
-	}{arg1, arg2, arg3})
+	fake.updateArgsForCall = append(fake.updateArgsForCall, FakeTaskRepositoryUpdateArgs{arg1, arg2, arg3})
 	stub := fake.UpdateStub
 	fakeReturns := fake.updateReturns
 	fake.recordInvocation("Update", []interface{}{arg1, arg2, arg3})
@@ -296,7 +320,15 @@ func (fake *FakeTaskRepository) UpdateArgsForCall(i int) (context.Context, strin
 	fake.updateMutex.RLock()
 	defer fake.updateMutex.RUnlock()
 	argsForCall := fake.updateArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
+	return argsForCall.Arg1, argsForCall.Arg2, argsForCall.Arg3
+}
+
+func (fake *FakeTaskRepository) UpdateArgs() []FakeTaskRepositoryUpdateArgs {
+	fake.updateMutex.RLock()
+	defer fake.updateMutex.RUnlock()
+	args := make([]FakeTaskRepositoryUpdateArgs, len(fake.updateArgsForCall))
+	copy(args, fake.updateArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskRepository) UpdateReturns(result1 error) {
@@ -332,9 +364,18 @@ func (fake *FakeTaskRepository) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
+func (fake *FakeTaskRepository) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *FakeTaskRepository) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}

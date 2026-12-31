@@ -12,11 +12,8 @@ import (
 type FakeTaskSearchRepository struct {
 	SearchStub        func(context.Context, internal.SearchParams) (internal.SearchResults, error)
 	searchMutex       sync.RWMutex
-	searchArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}
-	searchReturns struct {
+	searchArgsForCall []FakeTaskSearchRepositorySearchArgs
+	searchReturns     struct {
 		result1 internal.SearchResults
 		result2 error
 	}
@@ -25,16 +22,20 @@ type FakeTaskSearchRepository struct {
 		result2 error
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
+}
+
+// FakeTaskSearchRepositorySearchArgs holds the arguments of one call to Search.
+type FakeTaskSearchRepositorySearchArgs struct {
+	Arg1 context.Context
+	Arg2 internal.SearchParams
 }
 
 func (fake *FakeTaskSearchRepository) Search(arg1 context.Context, arg2 internal.SearchParams) (internal.SearchResults, error) {
 	fake.searchMutex.Lock()
 	ret, specificReturn := fake.searchReturnsOnCall[len(fake.searchArgsForCall)]
-	fake.searchArgsForCall = append(fake.searchArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.SearchParams
-	}{arg1, arg2})
+	fake.searchArgsForCall = append(fake.searchArgsForCall, FakeTaskSearchRepositorySearchArgs{arg1, arg2})
 	stub := fake.SearchStub
 	fakeReturns := fake.searchReturns
 	fake.recordInvocation("Search", []interface{}{arg1, arg2})
@@ -64,7 +65,15 @@ func (fake *FakeTaskSearchRepository) SearchArgsForCall(i int) (context.Context,
 	fake.searchMutex.RLock()
 	defer fake.searchMutex.RUnlock()
 	argsForCall := fake.searchArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskSearchRepository) SearchArgs() []FakeTaskSearchRepositorySearchArgs {
+	fake.searchMutex.RLock()
+	defer fake.searchMutex.RUnlock()
+	args := make([]FakeTaskSearchRepositorySearchArgs, len(fake.searchArgsForCall))
+	copy(args, fake.searchArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskSearchRepository) SearchReturns(result1 internal.SearchResults, result2 error) {
@@ -103,9 +112,18 @@ func (fake *FakeTaskSearchRepository) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
+func (fake *FakeTaskSearchRepository) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *FakeTaskSearchRepository) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}

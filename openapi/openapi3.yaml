@@ -46,6 +46,8 @@ paths:
       responses:
         "200":
           description: Task updated
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
         "404":
           description: Task not found
         "500":
@@ -69,6 +71,8 @@ paths:
       responses:
         "200":
           $ref: '#/components/responses/ReadTasksResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
         "404":
           description: Task not found
         "500":
