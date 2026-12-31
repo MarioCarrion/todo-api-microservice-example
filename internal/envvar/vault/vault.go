@@ -3,23 +3,32 @@ package vault
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/hashicorp/vault/api"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
 
-// Provider ...
+// requestTimeout is the longest a request to Vault can take. Without one, a Vault that accepts the connection but
+// never responds blocks the caller forever.
+const requestTimeout = 5 * time.Second
+
+// Provider retrieves secrets from Vault, caching each secret after it is read. It is safe for concurrent use.
 type Provider struct {
-	path    string
-	client  *api.Logical
+	path   string
+	client *api.Logical
+
+	mu      sync.Mutex // protects results
 	results map[string]map[string]string
 }
 
 // New ...
 func New(token, addr, path string) (*Provider, error) {
-	config := &api.Config{
+	config := &api.Config{ //nolint: exhaustruct
 		Address: addr,
+		Timeout: requestTimeout,
 	}
 
 	client, err := api.NewClient(config)
@@ -41,55 +50,60 @@ func New(token, addr, path string) (*Provider, error) {
 // "database".
 func (p *Provider) Get(v string) (string, error) {
 	// <path>/data/<path-secret>:key
-	split := strings.Split(v, ":")
-	if len(split) == 1 {
-		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "missing key value")
+	pathSecret, key, ok := strings.Cut(v, ":")
+	if !ok || pathSecret == "" || key == "" || strings.Contains(key, ":") {
+		return "", internal.NewErrorf(internal.ErrorCodeInvalidArgument, "invalid value %q, expected <path>:<key>", v)
 	}
 
-	pathSecret := split[0]
-	key := split[1]
+	// Held while reading from Vault, so concurrent calls for the same secret read it once.
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
-	res, ok := p.results[pathSecret]
-	if ok {
-		val, ok := res[key]
-		if !ok {
-			return "", internal.NewErrorf(internal.ErrorCodeUnknown, "key not found in cached data")
+	secrets, ok := p.results[pathSecret]
+	if !ok {
+		var err error
+
+		if secrets, err = p.read(pathSecret); err != nil {
+			return "", err
 		}
 
-		return val, nil
+		p.results[pathSecret] = secrets
 	}
 
+	val, ok := secrets[key]
+	if !ok {
+		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "key %q not found in secret %q", key, pathSecret)
+	}
+
+	return val, nil
+}
+
+// read reads the secret from Vault, its values must be strings.
+func (p *Provider) read(pathSecret string) (map[string]string, error) {
 	secret, err := p.client.Read(fmt.Sprintf("%s/data/%s", p.path, pathSecret))
 	if err != nil {
-		return "", internal.WrapErrorf(err, internal.ErrorCodeUnknown, "reading")
+		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "reading")
 	}
 
 	if secret == nil {
-		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "secret not found")
+		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "secret %q not found", pathSecret)
 	}
 
 	data, ok := secret.Data["data"].(map[string]any)
 	if !ok {
-		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "invalid data in secret")
+		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "invalid data in secret %q", pathSecret)
 	}
 
-	secrets := make(map[string]string)
+	secrets := make(map[string]string, len(data))
 
 	for k, v := range data {
 		val, ok := v.(string)
 		if !ok {
-			return "", internal.NewErrorf(internal.ErrorCodeUnknown, "secret value in data is not string")
+			return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "value of %q in secret %q is not a string", k, pathSecret)
 		}
 
 		secrets[k] = val
 	}
 
-	val, ok := secrets[key]
-	if !ok {
-		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "key not found in retrieved data")
-	}
-
-	p.results[pathSecret] = secrets
-
-	return val, nil
+	return secrets, nil
 }

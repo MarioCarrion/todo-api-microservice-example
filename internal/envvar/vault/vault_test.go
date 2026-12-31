@@ -2,7 +2,11 @@ package vault_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/vault/api"
 	"github.com/testcontainers/testcontainers-go"
@@ -69,6 +73,30 @@ func TestProvider_Get(t *testing.T) {
 			},
 		},
 		{
+			"ERR: more than one separator",
+			func(_ *vaultClient) error { return nil },
+			"/ok:one:two",
+			output{
+				withErr: true,
+			},
+		},
+		{
+			"ERR: empty key",
+			func(_ *vaultClient) error { return nil },
+			"/ok:",
+			output{
+				withErr: true,
+			},
+		},
+		{
+			"ERR: empty path",
+			func(_ *vaultClient) error { return nil },
+			":one",
+			output{
+				withErr: true,
+			},
+		},
+		{
 			"ERR: key not found in cached data",
 			func(_ *vaultClient) error { return nil },
 			"/ok:three",
@@ -116,7 +144,7 @@ func TestProvider_Get(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { //nolint: wsl
-			// Not calling t.Parallel() because vault.Provider is not goroutine safe.
+			// Not calling t.Parallel() because the cached cases depend on the secrets read by earlier ones.
 			if err := tt.setup(client); err != nil {
 				t.Fatalf("could not set up %s", err)
 			}
@@ -131,6 +159,77 @@ func TestProvider_Get(t *testing.T) {
 				t.Fatalf("expected error %t, got %s", tt.output.withErr, actualErr)
 			}
 		})
+	}
+}
+
+func TestProvider_Get_Concurrent(t *testing.T) {
+	t.Parallel()
+
+	client := newVault(t)
+
+	if _, err := client.Client.Logical().Write("/secret/data/concurrent",
+		map[string]any{
+			"data": map[string]any{
+				"one": "1",
+				"two": "2",
+			},
+		}); err != nil {
+		t.Fatalf("couldn't write: %s", err)
+	}
+
+	provider, err := vault.New(client.Token, client.Address, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	keys := map[string]string{
+		"/concurrent:one": "1",
+		"/concurrent:two": "2",
+		"/example:one":    "two",
+	}
+
+	var wg sync.WaitGroup
+
+	for range 10 {
+		for key, expected := range keys {
+			wg.Go(func() {
+				res, err := provider.Get(key)
+				if err != nil {
+					t.Errorf("%s: expected no error, got %s", key, err)
+				}
+
+				if res != expected {
+					t.Errorf("%s: expected %s, got %s", key, expected, res)
+				}
+			})
+		}
+	}
+
+	wg.Wait()
+}
+
+func TestProvider_Get_Timeout(t *testing.T) {
+	t.Parallel()
+
+	// Accepts requests and never responds, until the client gives up.
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	provider, err := vault.New("token", srv.URL, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	start := time.Now()
+
+	if _, err := provider.Get("/hangs:one"); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("expected Get to give up within 10s, took %s", elapsed)
 	}
 }
 
