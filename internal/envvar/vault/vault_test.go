@@ -263,6 +263,10 @@ func TestProvider_Get_SlowRead(t *testing.T) {
 		t.Fatalf("expected no error, got %s", err)
 	}
 
+	// Registered after the server, so it runs first: closing the server waits for the blocked handler.
+	releaseSlow := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseSlow)
+
 	slowDone := make(chan error, 1)
 
 	go func() {
@@ -270,7 +274,13 @@ func TestProvider_Get_SlowRead(t *testing.T) {
 		slowDone <- err
 	}()
 
-	<-slowReceived
+	select {
+	case <-slowReceived:
+	case err := <-slowDone:
+		t.Fatalf("expected the slow read to reach the server, it returned %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the slow read did not reach the server in time")
+	}
 
 	// The read of "slow" is in progress, other secrets are read without waiting for it.
 	res, err := provider.Get("/fast:one")
@@ -278,7 +288,7 @@ func TestProvider_Get_SlowRead(t *testing.T) {
 		t.Fatalf("expected 1 and no error, got %q and %v", res, err)
 	}
 
-	close(release)
+	releaseSlow()
 
 	if err := <-slowDone; err != nil {
 		t.Fatalf("expected no error, got %s", err)
