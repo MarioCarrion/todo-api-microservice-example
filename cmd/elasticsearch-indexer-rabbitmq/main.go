@@ -7,12 +7,11 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	internaldomain "github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -53,10 +52,7 @@ func main() {
 }
 
 func run(env string) (<-chan error, error) {
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "zap.NewProduction")
-	}
+	logger := internal.NewLogger()
 
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
@@ -122,8 +118,6 @@ func run(env string) (<-chan error, error) {
 			logger.Info("Shutdown completed")
 		}
 
-		_ = logger.Sync()
-
 		if err != nil {
 			errC <- err
 		}
@@ -145,7 +139,7 @@ func run(env string) (<-chan error, error) {
 }
 
 type Server struct {
-	logger *zap.Logger
+	logger *slog.Logger
 	rmq    *internal.RabbitMQ
 	task   *elasticsearch.Task
 	doneC  chan struct{} // closed by the consuming goroutine when it exits
@@ -219,11 +213,11 @@ func (s *Server) ListenAndServe() error {
 				_ = msg.Ack(false)
 			case isPermanent(err):
 				// Requeuing a message that can never be processed would redeliver it forever.
-				s.logger.Info("Discarding message", zap.Error(err))
+				s.logger.Info("Discarding message", slog.Any("error", err))
 
 				_ = msg.Nack(false, false)
 			default:
-				s.logger.Info("NAcking :(", zap.Error(err))
+				s.logger.Info("NAcking :(", slog.Any("error", err))
 
 				_ = msg.Nack(false, true)
 			}

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
@@ -25,9 +25,9 @@ func badRequestMessage(err error) string {
 
 // RequestErrorHandler returns the handler for request bodies that can't be decoded. The message sent to clients
 // says what is wrong without naming internal types.
-func RequestErrorHandler(logger *zap.Logger) func(http.ResponseWriter, *http.Request, error) {
+func RequestErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
-		logger.Info("invalid request body", zap.Error(err))
+		logger.Info("invalid request body", slog.Any("error", err))
 
 		writeError(w, http.StatusBadRequest, requestBodyMessage(err))
 	}
@@ -73,10 +73,10 @@ func rootMessage(err *internal.Error) (string, bool) {
 
 // ErrorHandler returns the handler for requests that fail before reaching TaskHandler, for example because of a
 // malformed path parameter. Internal details are logged and not sent to clients.
-func ErrorHandler(logger *zap.Logger) func(http.ResponseWriter, *http.Request, error) {
+func ErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
 		if perr, ok := errors.AsType[*InvalidParamFormatError](err); ok {
-			logger.Info("invalid parameter", zap.Error(err))
+			logger.Info("invalid parameter", slog.Any("error", err))
 
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid format for parameter %q", perr.ParamName))
 
@@ -91,7 +91,7 @@ func ErrorHandler(logger *zap.Logger) func(http.ResponseWriter, *http.Request, e
 			// Request timed out; indicate a gateway timeout.
 			writeError(w, http.StatusGatewayTimeout, http.StatusText(http.StatusGatewayTimeout))
 		default:
-			logger.Error("request failed", zap.Error(err))
+			logger.Error("request failed", slog.Any("error", err))
 
 			writeError(w, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
 		}

@@ -3,8 +3,9 @@
 package main
 
 import (
+	"log/slog"
+
 	"github.com/redis/go-redis/v9"
-	"go.uber.org/zap"
 
 	cmdinternal "github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -22,7 +23,7 @@ type RedisMessageBroker struct {
 // NewMessageBrokerPublisher initializes a new Redis Broker.
 func NewMessageBrokerPublisher( //nolint: nolintlint,ireturn
 	conf *envvar.Configuration,
-	_ *zap.Logger,
+	_ *slog.Logger,
 ) (MessageBrokerPublisher, error) {
 	producer, err := cmdinternal.NewRedis(conf)
 	if err != nil {

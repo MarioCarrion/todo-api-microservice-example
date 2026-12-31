@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/mercari/go-circuitbreaker"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
@@ -47,7 +47,7 @@ type Task struct {
 }
 
 // NewTask ...
-func NewTask(logger *zap.Logger, repo TaskRepository, search TaskSearchRepository, msgBroker TaskMessageBrokerPublisher) *Task {
+func NewTask(logger *slog.Logger, repo TaskRepository, search TaskSearchRepository, msgBroker TaskMessageBrokerPublisher) *Task {
 	return &Task{
 		repo:      repo,
 		search:    search,
@@ -57,8 +57,8 @@ func NewTask(logger *zap.Logger, repo TaskRepository, search TaskSearchRepositor
 			circuitbreaker.WithTripFunc(circuitbreaker.NewTripFuncConsecutiveFailures(3)),
 			circuitbreaker.WithOnStateChangeHookFn(func(oldState, newState circuitbreaker.State) {
 				logger.Info("state changed",
-					zap.String("old", string(oldState)),
-					zap.String("new", string(newState)),
+					slog.String("old", string(oldState)),
+					slog.String("new", string(newState)),
 				)
 			}),
 		),

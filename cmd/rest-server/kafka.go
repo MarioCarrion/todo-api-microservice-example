@@ -3,10 +3,10 @@
 package main
 
 import (
+	"log/slog"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	"go.uber.org/zap"
 
 	cmdinternal "github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -27,7 +27,10 @@ type KafkaMessageBroker struct {
 
 // NewMessageBrokerPublisher initializes a new Kafka Broker. It starts a goroutine reading the producer's events,
 // which exits when Close closes the producer.
-func NewMessageBrokerPublisher(conf *envvar.Configuration, logger *zap.Logger) (MessageBrokerPublisher, error) { //nolint: ireturn
+func NewMessageBrokerPublisher( //nolint: ireturn
+	conf *envvar.Configuration,
+	logger *slog.Logger,
+) (MessageBrokerPublisher, error) {
 	producer, err := cmdinternal.NewKafkaProducer(conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "internal.NewKafkaProducer")
@@ -40,10 +43,10 @@ func NewMessageBrokerPublisher(conf *envvar.Configuration, logger *zap.Logger) (
 			switch evt := e.(type) {
 			case *kafka.Message:
 				if err := evt.TopicPartition.Error; err != nil {
-					logger.Error("kafka message not delivered", zap.Error(err))
+					logger.Error("kafka message not delivered", slog.Any("error", err))
 				}
 			case kafka.Error:
-				logger.Error("kafka producer", zap.Error(evt))
+				logger.Error("kafka producer", slog.Any("error", evt))
 			}
 		}
 	}()

@@ -3,10 +3,10 @@ package rest
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
@@ -27,11 +27,11 @@ type TaskService interface {
 // TaskHandler implements the REST API for Tasks.
 type TaskHandler struct {
 	svc    TaskService
-	logger *zap.Logger
+	logger *slog.Logger
 }
 
 // NewTaskHandler instantiates the REST API for Tasks, logger is used for errors not returned to clients.
-func NewTaskHandler(svc TaskService, logger *zap.Logger) *TaskHandler {
+func NewTaskHandler(svc TaskService, logger *slog.Logger) *TaskHandler {
 	return &TaskHandler{
 		svc:    svc,
 		logger: logger,
@@ -225,14 +225,14 @@ func errorCode(err error) internal.ErrorCode {
 
 // badRequest logs err and returns the message sent to clients, only the validation errors are exposed.
 func (t *TaskHandler) badRequest(operation string, err error) string {
-	t.logger.Info(operation, zap.Error(err))
+	t.logger.Info(operation, slog.Any("error", err))
 
 	return badRequestMessage(err)
 }
 
 // internalError logs err and returns the message sent to clients, internal details are not exposed.
 func (t *TaskHandler) internalError(operation string, err error) string {
-	t.logger.Error(operation, zap.Error(err))
+	t.logger.Error(operation, slog.Any("error", err))
 
 	return http.StatusText(http.StatusInternalServerError)
 }

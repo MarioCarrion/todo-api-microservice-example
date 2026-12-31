@@ -3,11 +3,11 @@ package service_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/service"
@@ -100,7 +100,7 @@ func (m *mockTaskMessageBrokerPublisher) Updated(ctx context.Context, task inter
 func TestTask_Create(t *testing.T) {
 	t.Parallel()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name          string
@@ -201,7 +201,7 @@ func TestTask_Create(t *testing.T) {
 func TestTask_Delete(t *testing.T) {
 	t.Parallel()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name          string
@@ -264,7 +264,7 @@ func TestTask_Delete(t *testing.T) {
 func TestTask_ByID(t *testing.T) {
 	t.Parallel()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name     string
@@ -336,7 +336,7 @@ func TestTask_ByID(t *testing.T) {
 func TestTask_Update(t *testing.T) {
 	t.Parallel()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name          string
@@ -409,7 +409,7 @@ func TestTask_Update(t *testing.T) {
 func TestTask_By(t *testing.T) {
 	t.Parallel()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name       string
@@ -526,7 +526,7 @@ func TestNewTask(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			logger := zap.NewNop()
+			logger := slog.New(slog.DiscardHandler)
 			repo := &mockTaskRepository{}
 			search := &mockTaskSearchRepository{}
 			msgBroker := &mockTaskMessageBrokerPublisher{}
@@ -558,7 +558,7 @@ func TestTask_By_InvalidArgumentsDoNotTripCircuitBreaker(t *testing.T) {
 		},
 	}
 
-	svc := service.NewTask(zap.NewNop(), &mockTaskRepository{}, search, &mockTaskMessageBrokerPublisher{})
+	svc := service.NewTask(slog.New(slog.DiscardHandler), &mockTaskRepository{}, search, &mockTaskMessageBrokerPublisher{})
 
 	// The circuit breaker opens after 3 consecutive failures.
 	for range 5 {
