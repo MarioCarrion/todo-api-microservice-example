@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 	"testing"
@@ -12,7 +13,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	memcachedtask "github.com/MarioCarrion/todo-api-microservice-example/internal/memcached"
@@ -42,7 +42,7 @@ func TestTask_All(t *testing.T) { //nolint: tparallel
 
 	client := setupClient()
 
-	logger := zap.NewNop()
+	logger := slog.New(slog.DiscardHandler)
 	ctx := t.Context()
 
 	tests := []struct {

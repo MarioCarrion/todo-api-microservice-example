@@ -7,6 +7,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +21,6 @@ import (
 	"github.com/didip/tollbooth/v6/limiter"
 	esv7 "github.com/elastic/go-elasticsearch/v7"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	internaldomain "github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -69,10 +69,7 @@ func main() {
 }
 
 func run(env, address string) (<-chan error, error) {
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "zap.NewProduction")
-	}
+	logger := internal.NewLogger()
 
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
@@ -111,10 +108,7 @@ func run(env, address string) (<-chan error, error) {
 
 	logging := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			logger.Info(r.Method,
-				zap.Time("time", time.Now()),
-				zap.String("url", r.URL.String()),
-			)
+			logger.Info(r.Method, slog.String("url", r.URL.String()))
 
 			h.ServeHTTP(w, r)
 		})
@@ -184,26 +178,23 @@ func run(env, address string) (<-chan error, error) {
 		srv.Close()
 
 		if !internal.WaitTimeout(requests.Wait, requestsWaitTimeout) {
-			logger.Error("Waiting for requests: timed out", zap.Duration("timeout", requestsWaitTimeout))
+			logger.Error("Waiting for requests: timed out", slog.Duration("timeout", requestsWaitTimeout))
 		}
 
 		// Closing waits for the connections to be cleaned up, for one used by a canceled query that can take as long
 		// as the database takes to respond.
 		if !internal.WaitTimeout(pool.Close, poolCloseTimeout) {
-			logger.Error("Closing database pool: timed out", zap.Duration("timeout", poolCloseTimeout))
+			logger.Error("Closing database pool: timed out", slog.Duration("timeout", poolCloseTimeout))
 		}
 
 		// Logged instead of sent to errC, which is for the Shutdown error.
 		if err := msgBroker.Close(); err != nil {
-			logger.Error("Closing message broker", zap.Error(err))
+			logger.Error("Closing message broker", slog.Any("error", err))
 		}
 
 		if shutdownErr == nil {
 			logger.Info("Shutdown completed")
 		}
-
-		// Synced last so everything logged during shutdown is written.
-		_ = logger.Sync()
 
 		if shutdownErr != nil {
 			errC <- shutdownErr
@@ -211,7 +202,7 @@ func run(env, address string) (<-chan error, error) {
 	}()
 
 	go func() {
-		logger.Info("Listening and serving", zap.String("address", address))
+		logger.Info("Listening and serving", slog.String("address", address))
 
 		// "ListenAndServe always returns a non-nil error. After Shutdown or Close, the returned error is
 		// ErrServerClosed."
@@ -229,7 +220,7 @@ type serverConfig struct {
 	ElasticSearch *esv7.Client
 	Memcached     *memcache.Client
 	Middlewares   []rest.MiddlewareFunc
-	Logger        *zap.Logger
+	Logger        *slog.Logger
 	MessageBroker MessageBrokerPublisher
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	internaldomain "github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -52,10 +52,7 @@ func main() {
 }
 
 func run(env string) (<-chan error, error) {
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "zap.NewProduction")
-	}
+	logger := internal.NewLogger()
 
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
@@ -130,8 +127,6 @@ func run(env string) (<-chan error, error) {
 			logger.Info("Shutdown completed")
 		}
 
-		_ = logger.Sync()
-
 		if err != nil {
 			errC <- err
 		}
@@ -145,7 +140,7 @@ func run(env string) (<-chan error, error) {
 }
 
 type Server struct {
-	logger *zap.Logger
+	logger *slog.Logger
 	rdb    *redis.Client
 	pubsub *redis.PubSub
 	task   *elasticsearch.Task
@@ -192,13 +187,13 @@ func (s *Server) ListenAndServe() error {
 				var task internaldomain.Task
 
 				if err := json.NewDecoder(strings.NewReader(msg.Payload)).Decode(&task); err != nil {
-					s.logger.Info("Ignoring message, invalid", zap.Error(err))
+					s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
 
 					continue
 				}
 
 				if err := s.index(ctx, task); err != nil {
-					s.logger.Info("Couldn't index task", zap.Error(err))
+					s.logger.Info("Couldn't index task", slog.Any("error", err))
 
 					continue
 				}
@@ -208,13 +203,13 @@ func (s *Server) ListenAndServe() error {
 				var id string
 
 				if err := json.NewDecoder(strings.NewReader(msg.Payload)).Decode(&id); err != nil {
-					s.logger.Info("Ignoring message, invalid", zap.Error(err))
+					s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
 
 					continue
 				}
 
 				if err := s.delete(ctx, id); err != nil {
-					s.logger.Info("Couldn't delete task", zap.Error(err))
+					s.logger.Info("Couldn't delete task", slog.Any("error", err))
 
 					continue
 				}

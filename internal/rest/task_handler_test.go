@@ -2,10 +2,10 @@ package rest_test
 
 import (
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/rest"
@@ -83,7 +83,7 @@ func TestTaskHandler_CreateTask(t *testing.T) {
 
 			mockService := &resttesting.FakeTaskService{}
 			tt.setupMock(mockService)
-			handler := rest.NewTaskHandler(mockService, zap.NewNop())
+			handler := rest.NewTaskHandler(mockService, slog.New(slog.DiscardHandler))
 			resp, err := handler.CreateTask(t.Context(), tt.request)
 
 			if tt.expectError && err == nil {
@@ -165,7 +165,7 @@ func TestTaskHandler_ReadTask(t *testing.T) {
 
 			mockService := &resttesting.FakeTaskService{}
 			tt.setupMock(mockService)
-			handler := rest.NewTaskHandler(mockService, zap.NewNop())
+			handler := rest.NewTaskHandler(mockService, slog.New(slog.DiscardHandler))
 			resp, err := handler.ReadTask(t.Context(), tt.request)
 
 			if tt.expectError && err == nil {
@@ -239,7 +239,7 @@ func TestTaskHandler_DeleteTask(t *testing.T) {
 
 			mockService := &resttesting.FakeTaskService{}
 			tt.setupMock(mockService)
-			handler := rest.NewTaskHandler(mockService, zap.NewNop())
+			handler := rest.NewTaskHandler(mockService, slog.New(slog.DiscardHandler))
 			resp, err := handler.DeleteTask(t.Context(), tt.request)
 
 			if tt.expectError && err == nil {
@@ -319,7 +319,7 @@ func TestTaskHandler_UpdateTask(t *testing.T) {
 
 			mockService := &resttesting.FakeTaskService{}
 			tt.setupMock(mockService)
-			handler := rest.NewTaskHandler(mockService, zap.NewNop())
+			handler := rest.NewTaskHandler(mockService, slog.New(slog.DiscardHandler))
 			resp, err := handler.UpdateTask(t.Context(), tt.request)
 
 			if tt.expectError && err == nil {
@@ -410,7 +410,7 @@ func TestTaskHandler_SearchTask(t *testing.T) {
 
 			mockService := &resttesting.FakeTaskService{}
 			tt.setupMock(mockService)
-			handler := rest.NewTaskHandler(mockService, zap.NewNop())
+			handler := rest.NewTaskHandler(mockService, slog.New(slog.DiscardHandler))
 			resp, err := handler.SearchTask(t.Context(), tt.request)
 
 			if tt.expectError && err == nil {

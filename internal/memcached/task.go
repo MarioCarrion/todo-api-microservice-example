@@ -3,10 +3,10 @@ package memcached
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/bradfitz/gomemcache/memcache"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 )
@@ -17,7 +17,7 @@ type Task struct {
 	client     *memcache.Client
 	orig       TaskStore
 	expiration time.Duration
-	logger     *zap.Logger
+	logger     *slog.Logger
 }
 
 type TaskStore interface {
@@ -27,7 +27,7 @@ type TaskStore interface {
 	Update(ctx context.Context, id string, params internal.UpdateParams) error
 }
 
-func NewTask(client *memcache.Client, orig TaskStore, logger *zap.Logger) *Task {
+func NewTask(client *memcache.Client, orig TaskStore, logger *slog.Logger) *Task {
 	return &Task{
 		client:     client,
 		orig:       orig,

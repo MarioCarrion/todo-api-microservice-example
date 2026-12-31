@@ -7,13 +7,13 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
 	internaldomain "github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -39,10 +39,7 @@ func main() {
 }
 
 func run(env string) (<-chan error, error) {
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "zap.NewProduction")
-	}
+	logger := internal.NewLogger()
 
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
@@ -96,12 +93,10 @@ func run(env string) (<-chan error, error) {
 
 		ctxTimeout, cancel := context.WithTimeout(context.Background(), consumerStopTimeout)
 
-		// The error is sent to errC only after the logger is synced, main exits as soon as it receives one.
+		// The error is sent to errC only after cleaning up, main exits as soon as it receives one.
 		var err error
 
 		defer func() {
-			_ = logger.Sync()
-
 			if err != nil {
 				errC <- err
 			}
@@ -159,7 +154,7 @@ const (
 
 // Server indexes the tasks received from Kafka.
 type Server struct {
-	logger *zap.Logger
+	logger *slog.Logger
 	kafka  *internal.KafkaConsumer
 	task   *elasticsearch.Task
 	doneC  chan struct{}
@@ -223,7 +218,7 @@ func (s *Server) consume(ctx context.Context) error {
 		switch evt := s.kafka.Consumer.Poll(int(pollTimeout.Milliseconds())).(type) {
 		case *kafka.Message:
 			if err := s.handle(ctx, evt); err != nil {
-				s.logger.Error("Couldn't process message, retrying", zap.Error(err))
+				s.logger.Error("Couldn't process message, retrying", slog.Any("error", err))
 
 				if err := s.retry(evt); err != nil {
 					return err
@@ -233,7 +228,7 @@ func (s *Server) consume(ctx context.Context) error {
 			}
 
 			if _, err := s.kafka.Consumer.CommitMessage(evt); err != nil {
-				s.logger.Error("commit failed", zap.Error(err))
+				s.logger.Error("commit failed", slog.Any("error", err))
 			}
 		case kafka.Error:
 			// librdkafka recovers from non-fatal errors by itself, after a fatal one the consumer can't be used.
@@ -241,7 +236,7 @@ func (s *Server) consume(ctx context.Context) error {
 				return internaldomain.WrapErrorf(evt, internaldomain.ErrorCodeUnknown, "fatal Kafka consumer error")
 			}
 
-			s.logger.Error("Kafka consumer error", zap.Error(evt))
+			s.logger.Error("Kafka consumer error", slog.Any("error", evt))
 		}
 	}
 }
@@ -255,7 +250,7 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 	}
 
 	if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
-		s.logger.Info("Ignoring message, invalid", zap.Error(err))
+		s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
 
 		return nil
 	}
@@ -273,13 +268,13 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 	case internalkafka.TaskDeletedMessageType:
 		err = s.task.Delete(ctx, evt.Value.ID)
 	default:
-		s.logger.Info("Ignoring message, unknown type", zap.String("type", evt.Type))
+		s.logger.Info("Ignoring message, unknown type", slog.String("type", evt.Type))
 
 		return nil
 	}
 
 	if ierr, ok := errors.AsType[*internaldomain.Error](err); ok && ierr.Code() == internaldomain.ErrorCodeInvalidArgument {
-		s.logger.Error("Ignoring message, rejected by Elasticsearch", zap.String("type", evt.Type), zap.Error(err))
+		s.logger.Error("Ignoring message, rejected by Elasticsearch", slog.String("type", evt.Type), slog.Any("error", err))
 
 		return nil
 	}
@@ -288,7 +283,7 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "%s", evt.Type)
 	}
 
-	s.logger.Info("Consumed", zap.String("type", evt.Type))
+	s.logger.Info("Consumed", slog.String("type", evt.Type))
 
 	return nil
 }

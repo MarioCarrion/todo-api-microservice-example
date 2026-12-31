@@ -1,16 +1,15 @@
 package rest_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/rest"
@@ -151,8 +150,9 @@ func TestErrorMessages(t *testing.T) {
 			svc.UpdateReturns(tt.svcErr)
 			svc.ByReturns(internal.SearchResults{}, tt.svcErr)
 
-			core, logs := observer.New(zap.InfoLevel)
-			logger := zap.New(core)
+			var logs bytes.Buffer
+
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
 
 			handler := rest.HandlerWithOptions(
 				rest.NewStrictHandlerWithOptions(rest.NewTaskHandler(svc, logger), nil, rest.StrictHTTPServerOptions{
@@ -184,8 +184,13 @@ func TestErrorMessages(t *testing.T) {
 			}
 
 			// The full error is logged, since the response leaves the details out.
-			if entries := logs.All(); len(entries) != 1 || entries[0].ContextMap()["error"] == nil {
-				t.Fatalf("expected the error to be logged once, got %v", entries)
+			var entry struct {
+				Error string `json:"error"`
+			}
+
+			if lines := strings.Split(strings.TrimSpace(logs.String()), "\n"); len(lines) != 1 ||
+				json.Unmarshal([]byte(lines[0]), &entry) != nil || entry.Error == "" {
+				t.Fatalf("expected the error to be logged once, got %q", logs.String())
 			}
 		})
 	}

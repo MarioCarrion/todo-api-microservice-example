@@ -2,13 +2,13 @@ package rest_test
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/rest"
@@ -120,7 +120,7 @@ func TestTaskHandler_ErrorResponses(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 
-			tt.call(t, rest.NewTaskHandler(svc, zap.NewNop()), rec)
+			tt.call(t, rest.NewTaskHandler(svc, slog.New(slog.DiscardHandler)), rec)
 
 			if rec.Code != tt.status {
 				t.Fatalf("expected status %d, got %d", tt.status, rec.Code)
@@ -141,7 +141,7 @@ func TestTaskHandler_ReadTask_IsDone(t *testing.T) {
 	svc := &resttesting.FakeTaskService{}
 	svc.ByIDReturns(internal.Task{ID: id.String(), Description: "done", IsDone: true}, nil)
 
-	resp, err := rest.NewTaskHandler(svc, zap.NewNop()).ReadTask(t.Context(), rest.ReadTaskRequestObject{Id: id})
+	resp, err := rest.NewTaskHandler(svc, slog.New(slog.DiscardHandler)).ReadTask(t.Context(), rest.ReadTaskRequestObject{Id: id})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
