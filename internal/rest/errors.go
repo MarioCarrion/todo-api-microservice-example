@@ -76,6 +76,8 @@ func rootMessage(err *internal.Error) (string, bool) {
 func ErrorHandler(logger *zap.Logger) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
 		if perr, ok := errors.AsType[*InvalidParamFormatError](err); ok {
+			logger.Info("invalid parameter", zap.Error(err))
+
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid format for parameter %q", perr.ParamName))
 
 			return

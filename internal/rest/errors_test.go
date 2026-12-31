@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/rest"
@@ -150,7 +151,8 @@ func TestErrorMessages(t *testing.T) {
 			svc.UpdateReturns(tt.svcErr)
 			svc.ByReturns(internal.SearchResults{}, tt.svcErr)
 
-			logger := zap.NewNop()
+			core, logs := observer.New(zap.InfoLevel)
+			logger := zap.New(core)
 
 			handler := rest.HandlerWithOptions(
 				rest.NewStrictHandlerWithOptions(rest.NewTaskHandler(svc, logger), nil, rest.StrictHTTPServerOptions{
@@ -179,6 +181,11 @@ func TestErrorMessages(t *testing.T) {
 
 			if got.Error != tt.message {
 				t.Fatalf("expected message %q, got %q", tt.message, got.Error)
+			}
+
+			// The full error is logged, since the response leaves the details out.
+			if entries := logs.All(); len(entries) != 1 || entries[0].ContextMap()["error"] == nil {
+				t.Fatalf("expected the error to be logged once, got %v", entries)
 			}
 		})
 	}

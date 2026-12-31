@@ -56,7 +56,7 @@ func (t *TaskHandler) CreateTask(ctx context.Context, req CreateTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
+			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("CreateTask", err)}}, nil
 		}
 
 		return CreateTask500JSONResponse{Error: t.internalError("CreateTask", err)}, nil
@@ -150,7 +150,7 @@ func (t *TaskHandler) UpdateTask(ctx context.Context, req UpdateTaskRequestObjec
 	}); err != nil {
 		code := errorCode(err)
 		if code == internal.ErrorCodeInvalidArgument {
-			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
+			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("UpdateTask", err)}}, nil
 		}
 
 		if code == internal.ErrorCodeNotFound {
@@ -179,7 +179,7 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: badRequestMessage(err)}}, nil
+			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("SearchTask", err)}}, nil
 		}
 
 		return SearchTask500JSONResponse{Error: t.internalError("SearchTask", err)}, nil
@@ -221,6 +221,13 @@ func errorCode(err error) internal.ErrorCode {
 	}
 
 	return internal.ErrorCodeUnknown
+}
+
+// badRequest logs err and returns the message sent to clients, only the validation errors are exposed.
+func (t *TaskHandler) badRequest(operation string, err error) string {
+	t.logger.Info(operation, zap.Error(err))
+
+	return badRequestMessage(err)
 }
 
 // internalError logs err and returns the message sent to clients, internal details are not exposed.
