@@ -20,8 +20,17 @@ type Provider struct {
 	path   string
 	client *api.Logical
 
-	mu      sync.Mutex // protects results
-	results map[string]map[string]string
+	mu      sync.Mutex // protects secrets, not held while reading from Vault
+	secrets map[string]*secret
+}
+
+// secret is a secret read from Vault, or being read. Calls for a secret being read wait for done and share the
+// result, values and err are set before done is closed. A secret that couldn't be read is removed from the cache
+// before done is closed, so the next call reads it again.
+type secret struct {
+	done   chan struct{}
+	values map[string]string
+	err    error
 }
 
 // New ...
@@ -41,7 +50,7 @@ func New(token, addr, path string) (*Provider, error) {
 	return &Provider{
 		path:    path,
 		client:  client.Logical(),
-		results: make(map[string]map[string]string),
+		secrets: make(map[string]*secret),
 	}, nil
 }
 
@@ -52,25 +61,16 @@ func (p *Provider) Get(v string) (string, error) {
 	// <path>/data/<path-secret>:key
 	pathSecret, key, ok := strings.Cut(v, ":")
 	if !ok || pathSecret == "" || key == "" || strings.Contains(key, ":") {
-		return "", internal.NewErrorf(internal.ErrorCodeInvalidArgument, "invalid value %q, expected <path>:<key>", v)
+		// The value is not included, it may be a secret set by mistake instead of a reference to one.
+		return "", internal.NewErrorf(internal.ErrorCodeInvalidArgument, "invalid secret reference, expected <path>:<key>")
 	}
 
-	// Held while reading from Vault, so concurrent calls for the same secret read it once.
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	secrets, ok := p.results[pathSecret]
-	if !ok {
-		var err error
-
-		if secrets, err = p.read(pathSecret); err != nil {
-			return "", err
-		}
-
-		p.results[pathSecret] = secrets
+	values, err := p.secret(pathSecret)
+	if err != nil {
+		return "", err
 	}
 
-	val, ok := secrets[key]
+	val, ok := values[key]
 	if !ok {
 		return "", internal.NewErrorf(internal.ErrorCodeUnknown, "key %q not found in secret %q", key, pathSecret)
 	}
@@ -78,18 +78,49 @@ func (p *Provider) Get(v string) (string, error) {
 	return val, nil
 }
 
+// secret returns the values of the secret, reading it from Vault the first time it is requested. Concurrent calls
+// for the same secret share one read.
+func (p *Provider) secret(pathSecret string) (map[string]string, error) {
+	p.mu.Lock()
+
+	sec, ok := p.secrets[pathSecret]
+	if ok {
+		p.mu.Unlock()
+
+		<-sec.done
+
+		return sec.values, sec.err
+	}
+
+	sec = &secret{done: make(chan struct{})} //nolint: exhaustruct
+	p.secrets[pathSecret] = sec
+
+	p.mu.Unlock()
+
+	sec.values, sec.err = p.read(pathSecret)
+	if sec.err != nil {
+		p.mu.Lock()
+		delete(p.secrets, pathSecret)
+		p.mu.Unlock()
+	}
+
+	close(sec.done)
+
+	return sec.values, sec.err
+}
+
 // read reads the secret from Vault, its values must be strings.
 func (p *Provider) read(pathSecret string) (map[string]string, error) {
-	secret, err := p.client.Read(fmt.Sprintf("%s/data/%s", p.path, pathSecret))
+	res, err := p.client.Read(fmt.Sprintf("%s/data/%s", p.path, pathSecret))
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "reading")
 	}
 
-	if secret == nil {
+	if res == nil {
 		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "secret %q not found", pathSecret)
 	}
 
-	data, ok := secret.Data["data"].(map[string]any)
+	data, ok := res.Data["data"].(map[string]any)
 	if !ok {
 		return nil, internal.NewErrorf(internal.ErrorCodeUnknown, "invalid data in secret %q", pathSecret)
 	}
