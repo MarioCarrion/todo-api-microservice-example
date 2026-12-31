@@ -57,6 +57,11 @@ func (e *Error) Unwrap() error {
 	return e.orig
 }
 
+// Message returns the message of this error alone, without the wrapped error.
+func (e *Error) Message() string {
+	return e.msg
+}
+
 // Code returns the code representing this error.
 func (e *Error) Code() ErrorCode {
 	return e.code
