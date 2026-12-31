@@ -12,11 +12,8 @@ import (
 type FakeTaskMessageBrokerPublisher struct {
 	CreatedStub        func(context.Context, internal.Task) error
 	createdMutex       sync.RWMutex
-	createdArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}
-	createdReturns struct {
+	createdArgsForCall []FakeTaskMessageBrokerPublisherCreatedArgs
+	createdReturns     struct {
 		result1 error
 	}
 	createdReturnsOnCall map[int]struct {
@@ -24,11 +21,8 @@ type FakeTaskMessageBrokerPublisher struct {
 	}
 	DeletedStub        func(context.Context, string) error
 	deletedMutex       sync.RWMutex
-	deletedArgsForCall []struct {
-		arg1 context.Context
-		arg2 string
-	}
-	deletedReturns struct {
+	deletedArgsForCall []FakeTaskMessageBrokerPublisherDeletedArgs
+	deletedReturns     struct {
 		result1 error
 	}
 	deletedReturnsOnCall map[int]struct {
@@ -36,27 +30,40 @@ type FakeTaskMessageBrokerPublisher struct {
 	}
 	UpdatedStub        func(context.Context, internal.Task) error
 	updatedMutex       sync.RWMutex
-	updatedArgsForCall []struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}
-	updatedReturns struct {
+	updatedArgsForCall []FakeTaskMessageBrokerPublisherUpdatedArgs
+	updatedReturns     struct {
 		result1 error
 	}
 	updatedReturnsOnCall map[int]struct {
 		result1 error
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
+}
+
+// FakeTaskMessageBrokerPublisherCreatedArgs holds the arguments of one call to Created.
+type FakeTaskMessageBrokerPublisherCreatedArgs struct {
+	Arg1 context.Context
+	Arg2 internal.Task
+}
+
+// FakeTaskMessageBrokerPublisherDeletedArgs holds the arguments of one call to Deleted.
+type FakeTaskMessageBrokerPublisherDeletedArgs struct {
+	Arg1 context.Context
+	Arg2 string
+}
+
+// FakeTaskMessageBrokerPublisherUpdatedArgs holds the arguments of one call to Updated.
+type FakeTaskMessageBrokerPublisherUpdatedArgs struct {
+	Arg1 context.Context
+	Arg2 internal.Task
 }
 
 func (fake *FakeTaskMessageBrokerPublisher) Created(arg1 context.Context, arg2 internal.Task) error {
 	fake.createdMutex.Lock()
 	ret, specificReturn := fake.createdReturnsOnCall[len(fake.createdArgsForCall)]
-	fake.createdArgsForCall = append(fake.createdArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}{arg1, arg2})
+	fake.createdArgsForCall = append(fake.createdArgsForCall, FakeTaskMessageBrokerPublisherCreatedArgs{arg1, arg2})
 	stub := fake.CreatedStub
 	fakeReturns := fake.createdReturns
 	fake.recordInvocation("Created", []interface{}{arg1, arg2})
@@ -86,7 +93,15 @@ func (fake *FakeTaskMessageBrokerPublisher) CreatedArgsForCall(i int) (context.C
 	fake.createdMutex.RLock()
 	defer fake.createdMutex.RUnlock()
 	argsForCall := fake.createdArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskMessageBrokerPublisher) CreatedArgs() []FakeTaskMessageBrokerPublisherCreatedArgs {
+	fake.createdMutex.RLock()
+	defer fake.createdMutex.RUnlock()
+	args := make([]FakeTaskMessageBrokerPublisherCreatedArgs, len(fake.createdArgsForCall))
+	copy(args, fake.createdArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskMessageBrokerPublisher) CreatedReturns(result1 error) {
@@ -115,10 +130,7 @@ func (fake *FakeTaskMessageBrokerPublisher) CreatedReturnsOnCall(i int, result1 
 func (fake *FakeTaskMessageBrokerPublisher) Deleted(arg1 context.Context, arg2 string) error {
 	fake.deletedMutex.Lock()
 	ret, specificReturn := fake.deletedReturnsOnCall[len(fake.deletedArgsForCall)]
-	fake.deletedArgsForCall = append(fake.deletedArgsForCall, struct {
-		arg1 context.Context
-		arg2 string
-	}{arg1, arg2})
+	fake.deletedArgsForCall = append(fake.deletedArgsForCall, FakeTaskMessageBrokerPublisherDeletedArgs{arg1, arg2})
 	stub := fake.DeletedStub
 	fakeReturns := fake.deletedReturns
 	fake.recordInvocation("Deleted", []interface{}{arg1, arg2})
@@ -148,7 +160,15 @@ func (fake *FakeTaskMessageBrokerPublisher) DeletedArgsForCall(i int) (context.C
 	fake.deletedMutex.RLock()
 	defer fake.deletedMutex.RUnlock()
 	argsForCall := fake.deletedArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskMessageBrokerPublisher) DeletedArgs() []FakeTaskMessageBrokerPublisherDeletedArgs {
+	fake.deletedMutex.RLock()
+	defer fake.deletedMutex.RUnlock()
+	args := make([]FakeTaskMessageBrokerPublisherDeletedArgs, len(fake.deletedArgsForCall))
+	copy(args, fake.deletedArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskMessageBrokerPublisher) DeletedReturns(result1 error) {
@@ -177,10 +197,7 @@ func (fake *FakeTaskMessageBrokerPublisher) DeletedReturnsOnCall(i int, result1 
 func (fake *FakeTaskMessageBrokerPublisher) Updated(arg1 context.Context, arg2 internal.Task) error {
 	fake.updatedMutex.Lock()
 	ret, specificReturn := fake.updatedReturnsOnCall[len(fake.updatedArgsForCall)]
-	fake.updatedArgsForCall = append(fake.updatedArgsForCall, struct {
-		arg1 context.Context
-		arg2 internal.Task
-	}{arg1, arg2})
+	fake.updatedArgsForCall = append(fake.updatedArgsForCall, FakeTaskMessageBrokerPublisherUpdatedArgs{arg1, arg2})
 	stub := fake.UpdatedStub
 	fakeReturns := fake.updatedReturns
 	fake.recordInvocation("Updated", []interface{}{arg1, arg2})
@@ -210,7 +227,15 @@ func (fake *FakeTaskMessageBrokerPublisher) UpdatedArgsForCall(i int) (context.C
 	fake.updatedMutex.RLock()
 	defer fake.updatedMutex.RUnlock()
 	argsForCall := fake.updatedArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *FakeTaskMessageBrokerPublisher) UpdatedArgs() []FakeTaskMessageBrokerPublisherUpdatedArgs {
+	fake.updatedMutex.RLock()
+	defer fake.updatedMutex.RUnlock()
+	args := make([]FakeTaskMessageBrokerPublisherUpdatedArgs, len(fake.updatedArgsForCall))
+	copy(args, fake.updatedArgsForCall)
+	return args
 }
 
 func (fake *FakeTaskMessageBrokerPublisher) UpdatedReturns(result1 error) {
@@ -246,9 +271,18 @@ func (fake *FakeTaskMessageBrokerPublisher) Invocations() map[string][][]interfa
 	return copiedInvocations
 }
 
+func (fake *FakeTaskMessageBrokerPublisher) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *FakeTaskMessageBrokerPublisher) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}
