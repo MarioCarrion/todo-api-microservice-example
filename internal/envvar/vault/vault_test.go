@@ -1,8 +1,16 @@
 package vault_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/vault/api"
 	"github.com/testcontainers/testcontainers-go"
@@ -69,6 +77,30 @@ func TestProvider_Get(t *testing.T) {
 			},
 		},
 		{
+			"ERR: more than one separator",
+			func(_ *vaultClient) error { return nil },
+			"/ok:one:two",
+			output{
+				withErr: true,
+			},
+		},
+		{
+			"ERR: empty key",
+			func(_ *vaultClient) error { return nil },
+			"/ok:",
+			output{
+				withErr: true,
+			},
+		},
+		{
+			"ERR: empty path",
+			func(_ *vaultClient) error { return nil },
+			":one",
+			output{
+				withErr: true,
+			},
+		},
+		{
 			"ERR: key not found in cached data",
 			func(_ *vaultClient) error { return nil },
 			"/ok:three",
@@ -116,7 +148,7 @@ func TestProvider_Get(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { //nolint: wsl
-			// Not calling t.Parallel() because vault.Provider is not goroutine safe.
+			// Not calling t.Parallel() because the cached cases depend on the secrets read by earlier ones.
 			if err := tt.setup(client); err != nil {
 				t.Fatalf("could not set up %s", err)
 			}
@@ -132,6 +164,238 @@ func TestProvider_Get(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProvider_Get_Concurrent(t *testing.T) {
+	t.Parallel()
+
+	client := newVault(t)
+
+	if _, err := client.Client.Logical().Write("/secret/data/concurrent",
+		map[string]any{
+			"data": map[string]any{
+				"one": "1",
+				"two": "2",
+			},
+		}); err != nil {
+		t.Fatalf("couldn't write: %s", err)
+	}
+
+	provider, err := vault.New(client.Token, client.Address, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	keys := map[string]string{
+		"/concurrent:one": "1",
+		"/concurrent:two": "2",
+		"/example:one":    "two",
+	}
+
+	var wg sync.WaitGroup
+
+	for range 10 {
+		for key, expected := range keys {
+			wg.Go(func() {
+				res, err := provider.Get(key)
+				if err != nil {
+					t.Errorf("%s: expected no error, got %s", key, err)
+				}
+
+				if res != expected {
+					t.Errorf("%s: expected %s, got %s", key, expected, res)
+				}
+			})
+		}
+	}
+
+	wg.Wait()
+}
+
+func TestProvider_Get_Timeout(t *testing.T) {
+	t.Parallel()
+
+	// Never responds while the client waits, it gives up after 15s so a client without a timeout fails the test
+	// instead of hanging.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(15 * time.Second):
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	provider, err := vault.New("token", srv.URL, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	start := time.Now()
+
+	_, err = provider.Get("/hangs:one")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("expected Get to give up within 10s, took %s", elapsed)
+	}
+}
+
+func TestProvider_Get_SlowRead(t *testing.T) {
+	t.Parallel()
+
+	slowReceived := make(chan struct{})
+	release := make(chan struct{})
+
+	srv := newFakeVault(t, func(w http.ResponseWriter, name string, _ int) {
+		if name == "slow" {
+			close(slowReceived)
+			<-release
+		}
+
+		writeSecret(w, map[string]string{"one": "1"})
+	})
+
+	provider, err := vault.New("token", srv.URL, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	// Registered after the server, so it runs first: closing the server waits for the blocked handler.
+	releaseSlow := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseSlow)
+
+	slowDone := make(chan error, 1)
+
+	go func() {
+		_, err := provider.Get("/slow:one")
+		slowDone <- err
+	}()
+
+	select {
+	case <-slowReceived:
+	case err := <-slowDone:
+		t.Fatalf("expected the slow read to reach the server, it returned %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the slow read did not reach the server in time")
+	}
+
+	// The read of "slow" is in progress, other secrets are read without waiting for it.
+	res, err := provider.Get("/fast:one")
+	if err != nil || res != "1" {
+		t.Fatalf("expected 1 and no error, got %q and %v", res, err)
+	}
+
+	releaseSlow()
+
+	if err := <-slowDone; err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+}
+
+func TestProvider_Get_SharedRead(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu    sync.Mutex
+		reads int
+	)
+
+	srv := newFakeVault(t, func(w http.ResponseWriter, _ string, _ int) {
+		mu.Lock()
+		reads++
+		mu.Unlock()
+
+		writeSecret(w, map[string]string{"one": "1", "two": "2"})
+	})
+
+	provider, err := vault.New("token", srv.URL, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	var wg sync.WaitGroup
+
+	for range 20 {
+		wg.Go(func() {
+			if _, err := provider.Get("/shared:one"); err != nil {
+				t.Errorf("expected no error, got %s", err)
+			}
+		})
+	}
+
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	// Calls while the secret is read share that read, later ones use the cached secret.
+	if reads != 1 {
+		t.Fatalf("expected the secret to be read once, got %d", reads)
+	}
+}
+
+func TestProvider_Get_FailedReadIsRetried(t *testing.T) {
+	t.Parallel()
+
+	srv := newFakeVault(t, func(w http.ResponseWriter, _ string, attempt int) {
+		if attempt == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		writeSecret(w, map[string]string{"one": "1"})
+	})
+
+	provider, err := vault.New("token", srv.URL, "/secret")
+	if err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	if _, err := provider.Get("/flaky:one"); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+
+	// The failure is not cached.
+	res, err := provider.Get("/flaky:one")
+	if err != nil || res != "1" {
+		t.Fatalf("expected 1 and no error, got %q and %v", res, err)
+	}
+}
+
+// newFakeVault starts a server answering KV reads under "/secret", handle is called with the name of the secret and
+// how many times it was requested, counting this request.
+func newFakeVault(t *testing.T, handle func(w http.ResponseWriter, name string, attempt int)) *httptest.Server {
+	t.Helper()
+
+	var (
+		mu       sync.Mutex
+		attempts = map[string]int{}
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/v1/secret/data/")
+
+		mu.Lock()
+		attempts[name]++
+		attempt := attempts[name]
+		mu.Unlock()
+
+		handle(w, name, attempt)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+// writeSecret writes a KV version 2 read response.
+func writeSecret(w http.ResponseWriter, values map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": values}}) //nolint: errchkjson
 }
 
 func newVault(tb testing.TB) *vaultClient {
