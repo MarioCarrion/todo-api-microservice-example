@@ -26,8 +26,8 @@ func badRequestMessage(err error) string {
 // RequestErrorHandler returns the handler for request bodies that can't be decoded. The message sent to clients
 // says what is wrong without naming internal types.
 func RequestErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Request, error) {
-	return func(w http.ResponseWriter, _ *http.Request, err error) {
-		logger.Info("invalid request body", slog.Any("error", err))
+	return func(w http.ResponseWriter, r *http.Request, err error) {
+		logger.InfoContext(r.Context(), "invalid request body", slog.Any("error", err))
 
 		writeError(w, http.StatusBadRequest, requestBodyMessage(err))
 	}
@@ -74,9 +74,9 @@ func rootMessage(err *internal.Error) (string, bool) {
 // ErrorHandler returns the handler for requests that fail before reaching TaskHandler, for example because of a
 // malformed path parameter. Internal details are logged and not sent to clients.
 func ErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Request, error) {
-	return func(w http.ResponseWriter, _ *http.Request, err error) {
+	return func(w http.ResponseWriter, r *http.Request, err error) {
 		if perr, ok := errors.AsType[*InvalidParamFormatError](err); ok {
-			logger.Info("invalid parameter", slog.Any("error", err))
+			logger.InfoContext(r.Context(), "invalid parameter", slog.Any("error", err))
 
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid format for parameter %q", perr.ParamName))
 
@@ -91,7 +91,7 @@ func ErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Request, 
 			// Request timed out; indicate a gateway timeout.
 			writeError(w, http.StatusGatewayTimeout, http.StatusText(http.StatusGatewayTimeout))
 		default:
-			logger.Error("request failed", slog.Any("error", err))
+			logger.ErrorContext(r.Context(), "request failed", slog.Any("error", err))
 
 			writeError(w, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
 		}

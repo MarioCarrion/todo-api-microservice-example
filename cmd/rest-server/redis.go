@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/redis/go-redis/v9"
@@ -22,10 +23,11 @@ type RedisMessageBroker struct {
 
 // NewMessageBrokerPublisher initializes a new Redis Broker.
 func NewMessageBrokerPublisher( //nolint: nolintlint,ireturn
+	ctx context.Context,
 	conf *envvar.Configuration,
 	_ *slog.Logger,
 ) (MessageBrokerPublisher, error) {
-	producer, err := cmdinternal.NewRedis(conf)
+	producer, err := cmdinternal.NewRedis(ctx, conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "internal.NewRedis")
 	}

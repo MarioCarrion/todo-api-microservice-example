@@ -1,6 +1,7 @@
 package envvar
 
 import (
+	"context"
 	"os"
 
 	"github.com/joho/godotenv"
@@ -14,7 +15,7 @@ import (
 
 // Provider ...
 type Provider interface {
-	Get(key string) (string, error)
+	Get(ctx context.Context, key string) (string, error)
 }
 
 // Configuration ...
@@ -40,12 +41,12 @@ func New(provider Provider) *Configuration {
 
 // Get returns the value from environment variable `<key>`. When an environment variable `<key>_SECURE` exists
 // the provider is used for getting the value.
-func (c *Configuration) Get(key string) (string, error) {
+func (c *Configuration) Get(ctx context.Context, key string) (string, error) {
 	res := os.Getenv(key)
 	valSecret := os.Getenv(key + "_SECURE")
 
 	if valSecret != "" {
-		valSecretRes, err := c.provider.Get(valSecret)
+		valSecretRes, err := c.provider.Get(ctx, valSecret)
 		if err != nil {
 			return "", internal.WrapErrorf(err, internal.ErrorCodeInvalidArgument, "provider.Get")
 		}

@@ -54,6 +54,11 @@ func main() {
 func run(env string) (<-chan error, error) {
 	logger := internal.NewLogger()
 
+	// Canceled by a signal received while starting, so the calls waiting on a dependency return instead of delaying
+	// the exit. Signals received afterwards are handled by the context created below, before this one is stopped.
+	startCtx, stopStart := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stopStart()
+
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
 	}
@@ -67,12 +72,12 @@ func run(env string) (<-chan error, error) {
 
 	//-
 
-	esClient, err := internal.NewElasticSearch(conf)
+	esClient, err := internal.NewElasticSearch(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewElasticSearch")
 	}
 
-	rmq, err := internal.NewRabbitMQ(conf)
+	rmq, err := internal.NewRabbitMQ(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.newRabbitMQ")
 	}
@@ -202,28 +207,28 @@ func (s *Server) ListenAndServe() error {
 		}()
 
 		for msg := range msgs {
-			s.logger.Info("Received message: " + msg.RoutingKey)
+			s.logger.InfoContext(ctx, "Received message: "+msg.RoutingKey)
 
 			// XXX: Instrumentation to be added in a future episode
 
 			switch err := s.handle(ctx, msg.RoutingKey, msg.Body); {
 			case err == nil:
-				s.logger.Info("Acking :)")
+				s.logger.InfoContext(ctx, "Acking :)")
 
 				_ = msg.Ack(false)
 			case isPermanent(err):
 				// Requeuing a message that can never be processed would redeliver it forever.
-				s.logger.Info("Discarding message", slog.Any("error", err))
+				s.logger.InfoContext(ctx, "Discarding message", slog.Any("error", err))
 
 				_ = msg.Nack(false, false)
 			default:
-				s.logger.Info("NAcking :(", slog.Any("error", err))
+				s.logger.InfoContext(ctx, "NAcking :(", slog.Any("error", err))
 
 				_ = msg.Nack(false, true)
 			}
 		}
 
-		s.logger.Info("No more messages to consume. Exiting.")
+		s.logger.InfoContext(ctx, "No more messages to consume. Exiting.")
 	}()
 
 	return nil
@@ -231,7 +236,7 @@ func (s *Server) ListenAndServe() error {
 
 // Shutdown ...
 func (s *Server) Shutdown(ctx context.Context) error {
-	s.logger.Info("Shutting down server")
+	s.logger.InfoContext(ctx, "Shutting down server")
 
 	// Canceling waits for the broker to acknowledge it, it runs in the background so a broker that stops
 	// answering doesn't keep shutdown from timing out. Closing the connection afterwards stops it.

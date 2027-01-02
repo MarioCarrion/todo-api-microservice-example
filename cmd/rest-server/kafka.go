@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -28,13 +29,17 @@ type KafkaMessageBroker struct {
 // NewMessageBrokerPublisher initializes a new Kafka Broker. It starts a goroutine reading the producer's events,
 // which exits when Close closes the producer.
 func NewMessageBrokerPublisher( //nolint: ireturn
+	ctx context.Context,
 	conf *envvar.Configuration,
 	logger *slog.Logger,
 ) (MessageBrokerPublisher, error) {
-	producer, err := cmdinternal.NewKafkaProducer(conf)
+	producer, err := cmdinternal.NewKafkaProducer(ctx, conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "internal.NewKafkaProducer")
 	}
+
+	// The events are logged while the producer runs, after ctx, which is only for starting, is canceled.
+	logCtx := context.WithoutCancel(ctx)
 
 	// Messages are published without waiting for the broker, so delivery reports and client errors are sent to
 	// this channel. It must be read so it doesn't fill up, and failed deliveries are logged.
@@ -43,10 +48,10 @@ func NewMessageBrokerPublisher( //nolint: ireturn
 			switch evt := e.(type) {
 			case *kafka.Message:
 				if err := evt.TopicPartition.Error; err != nil {
-					logger.Error("kafka message not delivered", slog.Any("error", err))
+					logger.ErrorContext(logCtx, "kafka message not delivered", slog.Any("error", err))
 				}
 			case kafka.Error:
-				logger.Error("kafka producer", slog.Any("error", evt))
+				logger.ErrorContext(logCtx, "kafka producer", slog.Any("error", evt))
 			}
 		}
 	}()

@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"context"
+
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -14,8 +16,8 @@ type KafkaProducer struct {
 }
 
 // NewKafkaProducer instantiates the Kafka producer using configuration defined in environment variables.
-func NewKafkaProducer(conf *envvar.Configuration) (*KafkaProducer, error) {
-	host, topic, err := newKafkaConfig(conf)
+func NewKafkaProducer(ctx context.Context, conf *envvar.Configuration) (*KafkaProducer, error) {
+	host, topic, err := newKafkaConfig(ctx, conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "newKafkaConfig")
 	}
@@ -41,8 +43,8 @@ type KafkaConsumer struct {
 }
 
 // NewKafkaConsumer instantiates the Kafka consumer using configuration defined in environment variables.
-func NewKafkaConsumer(conf *envvar.Configuration, groupID string) (*KafkaConsumer, error) {
-	host, topic, err := newKafkaConfig(conf)
+func NewKafkaConsumer(ctx context.Context, conf *envvar.Configuration, groupID string) (*KafkaConsumer, error) {
+	host, topic, err := newKafkaConfig(ctx, conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "kafka.newKafkaConfig")
 	}
@@ -68,13 +70,13 @@ func NewKafkaConsumer(conf *envvar.Configuration, groupID string) (*KafkaConsume
 	}, nil
 }
 
-func newKafkaConfig(conf *envvar.Configuration) (host, topic string, err error) {
-	host, err = conf.Get("KAFKA_HOST")
+func newKafkaConfig(ctx context.Context, conf *envvar.Configuration) (host, topic string, err error) {
+	host, err = conf.Get(ctx, "KAFKA_HOST")
 	if err != nil {
 		return "", "", internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get KAFKA_HOST")
 	}
 
-	topic, err = conf.Get("KAFKA_TOPIC")
+	topic, err = conf.Get(ctx, "KAFKA_TOPIC")
 	if err != nil {
 		return "", "", internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get KAFKA_TOPIC")
 	}

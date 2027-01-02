@@ -60,15 +60,15 @@ func (t *TaskHandler) CreateTask(ctx context.Context, req CreateTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("CreateTask", err)}}, nil
+			return CreateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest(ctx, "CreateTask", err)}}, nil
 		}
 
-		return CreateTask500JSONResponse{Error: t.internalError("CreateTask", err)}, nil
+		return CreateTask500JSONResponse{Error: t.internalError(ctx, "CreateTask", err)}, nil
 	}
 
 	id, err := uuid.Parse(task.ID)
 	if err != nil {
-		return CreateTask500JSONResponse{Error: t.internalError("CreateTask: uuid.Parse", err)}, nil
+		return CreateTask500JSONResponse{Error: t.internalError(ctx, "CreateTask: uuid.Parse", err)}, nil
 	}
 
 	resp := CreateTask201JSONResponse{
@@ -95,7 +95,7 @@ func (t *TaskHandler) DeleteTask(ctx context.Context, request DeleteTaskRequestO
 			return DeleteTask404Response{}, nil
 		}
 
-		return DeleteTask500JSONResponse{Error: t.internalError("DeleteTask", err)}, nil
+		return DeleteTask500JSONResponse{Error: t.internalError(ctx, "DeleteTask", err)}, nil
 	}
 
 	return DeleteTask200Response{}, nil
@@ -108,12 +108,12 @@ func (t *TaskHandler) ReadTask(ctx context.Context, request ReadTaskRequestObjec
 			return ReadTask404Response{}, nil
 		}
 
-		return ReadTask500JSONResponse{Error: t.internalError("ReadTask", err)}, nil
+		return ReadTask500JSONResponse{Error: t.internalError(ctx, "ReadTask", err)}, nil
 	}
 
 	id, err := uuid.Parse(task.ID)
 	if err != nil {
-		return ReadTask500JSONResponse{Error: t.internalError("ReadTask: uuid.Parse", err)}, nil
+		return ReadTask500JSONResponse{Error: t.internalError(ctx, "ReadTask: uuid.Parse", err)}, nil
 	}
 
 	resp := ReadTask200JSONResponse{ReadTasksResponseJSONResponse{
@@ -154,14 +154,14 @@ func (t *TaskHandler) UpdateTask(ctx context.Context, req UpdateTaskRequestObjec
 	}); err != nil {
 		code := errorCode(err)
 		if code == internal.ErrorCodeInvalidArgument {
-			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("UpdateTask", err)}}, nil
+			return UpdateTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest(ctx, "UpdateTask", err)}}, nil
 		}
 
 		if code == internal.ErrorCodeNotFound {
 			return UpdateTask404Response{}, nil
 		}
 
-		return UpdateTask500JSONResponse{Error: t.internalError("UpdateTask", err)}, nil
+		return UpdateTask500JSONResponse{Error: t.internalError(ctx, "UpdateTask", err)}, nil
 	}
 
 	return UpdateTask200Response{}, nil
@@ -188,10 +188,10 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {
-			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest("SearchTask", err)}}, nil
+			return SearchTask400JSONResponse{ErrorResponseJSONResponse{Error: t.badRequest(ctx, "SearchTask", err)}}, nil
 		}
 
-		return SearchTask500JSONResponse{Error: t.internalError("SearchTask", err)}, nil
+		return SearchTask500JSONResponse{Error: t.internalError(ctx, "SearchTask", err)}, nil
 	}
 
 	tasks := make([]Task, len(res.Tasks))
@@ -199,7 +199,7 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 	for i, task := range res.Tasks { //nolint: varnamelen
 		id, err := uuid.Parse(task.ID)
 		if err != nil {
-			return SearchTask500JSONResponse{Error: t.internalError("SearchTask: uuid.Parse", err)}, nil
+			return SearchTask500JSONResponse{Error: t.internalError(ctx, "SearchTask: uuid.Parse", err)}, nil
 		}
 
 		tasks[i].ID = id
@@ -233,15 +233,15 @@ func errorCode(err error) internal.ErrorCode {
 }
 
 // badRequest logs err and returns the message sent to clients, only the validation errors are exposed.
-func (t *TaskHandler) badRequest(operation string, err error) string {
-	t.logger.Info(operation, slog.Any("error", err))
+func (t *TaskHandler) badRequest(ctx context.Context, operation string, err error) string {
+	t.logger.InfoContext(ctx, operation, slog.Any("error", err))
 
 	return badRequestMessage(err)
 }
 
 // internalError logs err and returns the message sent to clients, internal details are not exposed.
-func (t *TaskHandler) internalError(operation string, err error) string {
-	t.logger.Error(operation, slog.Any("error", err))
+func (t *TaskHandler) internalError(ctx context.Context, operation string, err error) string {
+	t.logger.ErrorContext(ctx, operation, slog.Any("error", err))
 
 	return http.StatusText(http.StatusInternalServerError)
 }

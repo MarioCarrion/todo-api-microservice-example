@@ -54,6 +54,11 @@ func main() {
 func run(env string) (<-chan error, error) {
 	logger := internal.NewLogger()
 
+	// Canceled by a signal received while starting, so the calls waiting on a dependency return instead of delaying
+	// the exit. Signals received afterwards are handled by the context created below, before this one is stopped.
+	startCtx, stopStart := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stopStart()
+
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
 	}
@@ -67,12 +72,12 @@ func run(env string) (<-chan error, error) {
 
 	//-
 
-	esClient, err := internal.NewElasticSearch(conf)
+	esClient, err := internal.NewElasticSearch(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewElasticSearch")
 	}
 
-	rdb, err := internal.NewRedis(conf)
+	rdb, err := internal.NewRedis(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "newRedis")
 	}
@@ -90,7 +95,7 @@ func run(env string) (<-chan error, error) {
 	// Subscribing before handling signals guarantees "srv.pubsub" is set when "Shutdown" runs.
 	logger.Info("Listening and serving")
 
-	if err := srv.ListenAndServe(); err != nil {
+	if err := srv.ListenAndServe(startCtx); err != nil {
 		_ = rdb.Close()
 
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "srv.ListenAndServe")
@@ -149,11 +154,12 @@ type Server struct {
 }
 
 // ListenAndServe subscribes to the task channels and starts consuming messages in a new goroutine, it returns
-// once the subscription is confirmed. The goroutine exits after Shutdown closes the subscription.
-func (s *Server) ListenAndServe() error {
-	pubsub := s.rdb.PSubscribe(context.Background(), redistask.ChannelsWildcard)
+// once the subscription is confirmed, ctx is used for subscribing. The goroutine exits after Shutdown closes the
+// subscription.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	pubsub := s.rdb.PSubscribe(ctx, redistask.ChannelsWildcard)
 
-	_, err := pubsub.Receive(context.Background())
+	_, err := pubsub.Receive(ctx)
 	if err != nil {
 		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "pubsub.Receive")
 	}
@@ -165,19 +171,21 @@ func (s *Server) ListenAndServe() error {
 	go func() {
 		defer close(s.doneC)
 
-		ctx, cancel := context.WithCancel(context.Background())
+		// Not canceled with ctx, which is only for subscribing: the caller cancels it once started. The messages are
+		// handled until Shutdown.
+		handleCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
 
 		go func() {
 			select {
 			case <-s.closeC:
 				cancel()
-			case <-ctx.Done():
+			case <-handleCtx.Done():
 			}
 		}()
 
 		for msg := range msgs {
-			s.logger.Info("Received message: " + msg.Channel)
+			s.logger.InfoContext(handleCtx, "Received message: "+msg.Channel)
 
 			// XXX: Instrumentation to be added in a future episode
 
@@ -187,38 +195,38 @@ func (s *Server) ListenAndServe() error {
 				var task internaldomain.Task
 
 				if err := json.NewDecoder(strings.NewReader(msg.Payload)).Decode(&task); err != nil {
-					s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
+					s.logger.InfoContext(handleCtx, "Ignoring message, invalid", slog.Any("error", err))
 
 					continue
 				}
 
-				if err := s.index(ctx, task); err != nil {
-					s.logger.Info("Couldn't index task", slog.Any("error", err))
+				if err := s.index(handleCtx, task); err != nil {
+					s.logger.InfoContext(handleCtx, "Couldn't index task", slog.Any("error", err))
 
 					continue
 				}
 
-				s.logger.Info("Record saved")
+				s.logger.InfoContext(handleCtx, "Record saved")
 			case redistask.TaskDeletedChannel:
 				var id string
 
 				if err := json.NewDecoder(strings.NewReader(msg.Payload)).Decode(&id); err != nil {
-					s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
+					s.logger.InfoContext(handleCtx, "Ignoring message, invalid", slog.Any("error", err))
 
 					continue
 				}
 
-				if err := s.delete(ctx, id); err != nil {
-					s.logger.Info("Couldn't delete task", slog.Any("error", err))
+				if err := s.delete(handleCtx, id); err != nil {
+					s.logger.InfoContext(handleCtx, "Couldn't delete task", slog.Any("error", err))
 
 					continue
 				}
 
-				s.logger.Info("Record deleted")
+				s.logger.InfoContext(handleCtx, "Record deleted")
 			}
 		}
 
-		s.logger.Info("No more messages to consume. Exiting.")
+		s.logger.InfoContext(handleCtx, "No more messages to consume. Exiting.")
 	}()
 
 	return nil
@@ -226,7 +234,7 @@ func (s *Server) ListenAndServe() error {
 
 // Shutdown ...
 func (s *Server) Shutdown(ctx context.Context) error {
-	s.logger.Info("Shutting down server")
+	s.logger.InfoContext(ctx, "Shutting down server")
 
 	// Closing waits for a reconnection in progress, it runs in the background so it doesn't keep shutdown from
 	// timing out. Closing the client afterwards stops it.

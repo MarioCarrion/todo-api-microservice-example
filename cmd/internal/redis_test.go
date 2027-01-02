@@ -15,7 +15,7 @@ func TestNewRedis_InvalidDB(t *testing.T) {
 	t.Setenv("REDIS_HOST", "localhost:6379")
 	t.Setenv("REDIS_DB", "todo")
 
-	_, err := cmdinternal.NewRedis(envvar.New(&envvartesting.FakeProvider{}))
+	_, err := cmdinternal.NewRedis(t.Context(), envvar.New(&envvartesting.FakeProvider{}))
 
 	var ierr *internal.Error
 	if !errors.As(err, &ierr) || ierr.Code() != internal.ErrorCodeInvalidArgument {

@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -57,7 +58,7 @@ func New(token, addr, path string) (*Provider, error) {
 // Get retrieves a value from vault using the KV engine. The actual key selected is determined by the value
 // separated by the colon. For example "database:password" will retrieve the key "password" from the path
 // "database".
-func (p *Provider) Get(v string) (string, error) {
+func (p *Provider) Get(ctx context.Context, v string) (string, error) {
 	// <path>/data/<path-secret>:key
 	pathSecret, key, ok := strings.Cut(v, ":")
 	if !ok || pathSecret == "" || key == "" || strings.Contains(key, ":") {
@@ -65,7 +66,7 @@ func (p *Provider) Get(v string) (string, error) {
 		return "", internal.NewErrorf(internal.ErrorCodeInvalidArgument, "invalid secret reference, expected <path>:<key>")
 	}
 
-	values, err := p.secret(pathSecret)
+	values, err := p.secret(ctx, pathSecret)
 	if err != nil {
 		return "", err
 	}
@@ -79,17 +80,21 @@ func (p *Provider) Get(v string) (string, error) {
 }
 
 // secret returns the values of the secret, reading it from Vault the first time it is requested. Concurrent calls
-// for the same secret share one read.
-func (p *Provider) secret(pathSecret string) (map[string]string, error) {
+// for the same secret share one read, made with the context of the call that started it: when that context is
+// canceled, the calls waiting for the read fail with it, and the next call reads the secret again.
+func (p *Provider) secret(ctx context.Context, pathSecret string) (map[string]string, error) {
 	p.mu.Lock()
 
 	sec, ok := p.secrets[pathSecret]
 	if ok {
 		p.mu.Unlock()
 
-		<-sec.done
-
-		return sec.values, sec.err
+		select {
+		case <-sec.done:
+			return sec.values, sec.err
+		case <-ctx.Done():
+			return nil, internal.WrapErrorf(ctx.Err(), internal.ErrorCodeUnknown, "waiting for secret %q", pathSecret)
+		}
 	}
 
 	sec = &secret{done: make(chan struct{})} //nolint: exhaustruct
@@ -97,7 +102,7 @@ func (p *Provider) secret(pathSecret string) (map[string]string, error) {
 
 	p.mu.Unlock()
 
-	sec.values, sec.err = p.read(pathSecret)
+	sec.values, sec.err = p.read(ctx, pathSecret)
 	if sec.err != nil {
 		p.mu.Lock()
 		delete(p.secrets, pathSecret)
@@ -110,8 +115,8 @@ func (p *Provider) secret(pathSecret string) (map[string]string, error) {
 }
 
 // read reads the secret from Vault, its values must be strings.
-func (p *Provider) read(pathSecret string) (map[string]string, error) {
-	res, err := p.client.Read(fmt.Sprintf("%s/data/%s", p.path, pathSecret))
+func (p *Provider) read(ctx context.Context, pathSecret string) (map[string]string, error) {
+	res, err := p.client.ReadWithContext(ctx, fmt.Sprintf("%s/data/%s", p.path, pathSecret))
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "reading")
 	}

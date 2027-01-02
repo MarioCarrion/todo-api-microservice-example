@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 
 	cmdinternal "github.com/MarioCarrion/todo-api-microservice-example/cmd/internal"
@@ -19,8 +20,12 @@ type RabbitMQMessageBroker struct {
 }
 
 // NewMessageBrokerPublisher initializes a new RabbitMQ Broker.
-func NewMessageBrokerPublisher(conf *envvar.Configuration, _ *slog.Logger) (MessageBrokerPublisher, error) { //nolint: ireturn
-	client, err := cmdinternal.NewRabbitMQ(conf)
+func NewMessageBrokerPublisher( //nolint: ireturn
+	ctx context.Context,
+	conf *envvar.Configuration,
+	_ *slog.Logger,
+) (MessageBrokerPublisher, error) {
+	client, err := cmdinternal.NewRabbitMQ(ctx, conf)
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "internal.NewRabbitMQ")
 	}

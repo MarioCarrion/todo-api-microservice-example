@@ -26,6 +26,9 @@ linters:
         - stdlib
     lll:
       line-length: 130
+    sloglint:
+      # Use the *Context methods when a context is available, so handlers can use its values.
+      context: scope
     varnamelen:
       max-distance: 10
       ignore-type-assert-ok: true

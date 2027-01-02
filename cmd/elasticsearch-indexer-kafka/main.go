@@ -41,6 +41,11 @@ func main() {
 func run(env string) (<-chan error, error) {
 	logger := internal.NewLogger()
 
+	// Canceled by a signal received while starting, so the calls waiting on a dependency return instead of delaying
+	// the exit. Signals received afterwards are handled by the context created below, before this one is stopped.
+	startCtx, stopStart := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stopStart()
+
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
 	}
@@ -54,12 +59,12 @@ func run(env string) (<-chan error, error) {
 
 	//-
 
-	esClient, err := internal.NewElasticSearch(conf)
+	esClient, err := internal.NewElasticSearch(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewElasticSearch")
 	}
 
-	kafka, err := internal.NewKafkaConsumer(conf, "elasticsearch-indexer")
+	kafka, err := internal.NewKafkaConsumer(startCtx, conf, "elasticsearch-indexer")
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewKafkaConsumer")
 	}
@@ -182,14 +187,14 @@ func (s *Server) ListenAndServe() {
 
 		s.err = s.consume(ctx)
 
-		s.logger.Info("No more messages to consume. Exiting.")
+		s.logger.InfoContext(ctx, "No more messages to consume. Exiting.")
 	}()
 }
 
 // Shutdown stops consuming messages and waits for the consuming goroutine to exit, it returns the error that
 // stopped the goroutine, if any.
 func (s *Server) Shutdown(ctx context.Context) error {
-	s.logger.Info("Shutting down server")
+	s.logger.InfoContext(ctx, "Shutting down server")
 
 	close(s.closeC)
 
@@ -218,7 +223,7 @@ func (s *Server) consume(ctx context.Context) error {
 		switch evt := s.kafka.Consumer.Poll(int(pollTimeout.Milliseconds())).(type) {
 		case *kafka.Message:
 			if err := s.handle(ctx, evt); err != nil {
-				s.logger.Error("Couldn't process message, retrying", slog.Any("error", err))
+				s.logger.ErrorContext(ctx, "Couldn't process message, retrying", slog.Any("error", err))
 
 				if err := s.retry(evt); err != nil {
 					return err
@@ -228,7 +233,7 @@ func (s *Server) consume(ctx context.Context) error {
 			}
 
 			if _, err := s.kafka.Consumer.CommitMessage(evt); err != nil {
-				s.logger.Error("commit failed", slog.Any("error", err))
+				s.logger.ErrorContext(ctx, "commit failed", slog.Any("error", err))
 			}
 		case kafka.Error:
 			// librdkafka recovers from non-fatal errors by itself, after a fatal one the consumer can't be used.
@@ -236,7 +241,7 @@ func (s *Server) consume(ctx context.Context) error {
 				return internaldomain.WrapErrorf(evt, internaldomain.ErrorCodeUnknown, "fatal Kafka consumer error")
 			}
 
-			s.logger.Error("Kafka consumer error", slog.Any("error", evt))
+			s.logger.ErrorContext(ctx, "Kafka consumer error", slog.Any("error", evt))
 		}
 	}
 }
@@ -250,7 +255,7 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 	}
 
 	if err := json.NewDecoder(bytes.NewReader(msg.Value)).Decode(&evt); err != nil {
-		s.logger.Info("Ignoring message, invalid", slog.Any("error", err))
+		s.logger.InfoContext(ctx, "Ignoring message, invalid", slog.Any("error", err))
 
 		return nil
 	}
@@ -268,13 +273,13 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 	case internalkafka.TaskDeletedMessageType:
 		err = s.task.Delete(ctx, evt.Value.ID)
 	default:
-		s.logger.Info("Ignoring message, unknown type", slog.String("type", evt.Type))
+		s.logger.InfoContext(ctx, "Ignoring message, unknown type", slog.String("type", evt.Type))
 
 		return nil
 	}
 
 	if ierr, ok := errors.AsType[*internaldomain.Error](err); ok && ierr.Code() == internaldomain.ErrorCodeInvalidArgument {
-		s.logger.Error("Ignoring message, rejected by Elasticsearch", slog.String("type", evt.Type), slog.Any("error", err))
+		s.logger.ErrorContext(ctx, "Ignoring message, rejected by Elasticsearch", slog.String("type", evt.Type), slog.Any("error", err))
 
 		return nil
 	}
@@ -283,7 +288,7 @@ func (s *Server) handle(ctx context.Context, msg *kafka.Message) error {
 		return internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "%s", evt.Type)
 	}
 
-	s.logger.Info("Consumed", slog.String("type", evt.Type))
+	s.logger.InfoContext(ctx, "Consumed", slog.String("type", evt.Type))
 
 	return nil
 }
