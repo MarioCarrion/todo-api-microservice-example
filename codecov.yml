@@ -1,2 +1,7 @@
+# Generated code is not tested directly, so it is left out of coverage.
 ignore:
+  # "**/" only matches files in a directory, files at the root (client.gen.go) need their own pattern.
+  - "*.gen.go"
   - "**/*.gen.go"
+  # sqlc
+  - "internal/postgresql/db"
