@@ -44,7 +44,7 @@ func (t *Task) Create(ctx context.Context, params internal.CreateParams) (intern
 
 	// Write-Through Caching
 
-	t.logger.Info("Create: setting value")
+	t.logger.InfoContext(ctx, "Create: setting value")
 
 	setTask(ctx, t.client, task.ID, &task, t.expiration)
 
@@ -64,13 +64,13 @@ func (t *Task) Delete(ctx context.Context, id string) error {
 func (t *Task) Find(ctx context.Context, id string) (internal.Task, error) {
 	var res internal.Task
 
-	t.logger.Info("Find: get value")
+	t.logger.InfoContext(ctx, "Find: get value")
 
 	if err := getTask(ctx, t.client, id, &res); err == nil {
 		return res, nil
 	}
 
-	t.logger.Info("Find: not found, let's cache it")
+	t.logger.InfoContext(ctx, "Find: not found, let's cache it")
 
 	// Cache-Aside Caching
 
@@ -91,7 +91,7 @@ func (t *Task) Update(ctx context.Context, id string, params internal.UpdatePara
 
 	// Write-Through Caching
 
-	t.logger.Info("Update: setting value")
+	t.logger.InfoContext(ctx, "Update: setting value")
 
 	// Update cache
 

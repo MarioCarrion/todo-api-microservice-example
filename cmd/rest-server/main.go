@@ -71,6 +71,11 @@ func main() {
 func run(env, address string) (<-chan error, error) {
 	logger := internal.NewLogger()
 
+	// Canceled by a signal received while starting, so the calls waiting on a dependency return instead of delaying
+	// the exit. Signals received afterwards are handled by the context created below, before this one is stopped.
+	startCtx, stopStart := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stopStart()
+
 	if err := envvar.Load(env); err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "envvar.Load")
 	}
@@ -84,22 +89,22 @@ func run(env, address string) (<-chan error, error) {
 
 	//-
 
-	pool, err := internal.NewPostgreSQL(conf)
+	pool, err := internal.NewPostgreSQL(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewPostgreSQL")
 	}
 
-	esClient, err := internal.NewElasticSearch(conf)
+	esClient, err := internal.NewElasticSearch(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewElasticSearch")
 	}
 
-	memcached, err := internal.NewMemcached(conf)
+	memcached, err := internal.NewMemcached(startCtx, conf)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "internal.NewMemcached")
 	}
 
-	msgBroker, err := NewMessageBrokerPublisher(conf, logger)
+	msgBroker, err := NewMessageBrokerPublisher(startCtx, conf, logger)
 	if err != nil {
 		return nil, internaldomain.WrapErrorf(err, internaldomain.ErrorCodeUnknown, "NewMessageBroker")
 	}
@@ -108,7 +113,7 @@ func run(env, address string) (<-chan error, error) {
 
 	logging := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			logger.Info(r.Method, slog.String("url", r.URL.String()))
+			logger.InfoContext(r.Context(), r.Method, slog.String("url", r.URL.String()))
 
 			h.ServeHTTP(w, r)
 		})

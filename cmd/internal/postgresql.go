@@ -13,7 +13,7 @@ import (
 )
 
 // NewPostgreSQL instantiates the PostgreSQL database using configuration defined in environment variables.
-func NewPostgreSQL(conf *envvar.Configuration) (*pgxpool.Pool, error) {
+func NewPostgreSQL(ctx context.Context, conf *envvar.Configuration) (*pgxpool.Pool, error) {
 	// getErr keeps the first error, the values read after it are ignored.
 	var getErr error
 
@@ -22,7 +22,7 @@ func NewPostgreSQL(conf *envvar.Configuration) (*pgxpool.Pool, error) {
 			return ""
 		}
 
-		res, err := conf.Get(key)
+		res, err := conf.Get(ctx, key)
 		if err != nil {
 			getErr = internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get %s", key)
 		}
@@ -53,12 +53,12 @@ func NewPostgreSQL(conf *envvar.Configuration) (*pgxpool.Pool, error) {
 
 	dsn.RawQuery = q.Encode()
 
-	pool, err := pgxpool.New(context.Background(), dsn.String())
+	pool, err := pgxpool.New(ctx, dsn.String())
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "pgxpool.Connect")
 	}
 
-	if err := pool.Ping(context.Background()); err != nil {
+	if err := pool.Ping(ctx); err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "db.Ping")
 	}
 

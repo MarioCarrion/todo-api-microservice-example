@@ -2,13 +2,14 @@
 package envvartesting
 
 import (
+	"context"
 	"sync"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/envvar"
 )
 
 type FakeProvider struct {
-	GetStub        func(string) (string, error)
+	GetStub        func(context.Context, string) (string, error)
 	getMutex       sync.RWMutex
 	getArgsForCall []FakeProviderGetArgs
 	getReturns     struct {
@@ -26,19 +27,20 @@ type FakeProvider struct {
 
 // FakeProviderGetArgs holds the arguments of one call to Get.
 type FakeProviderGetArgs struct {
-	Arg1 string
+	Arg1 context.Context
+	Arg2 string
 }
 
-func (fake *FakeProvider) Get(arg1 string) (string, error) {
+func (fake *FakeProvider) Get(arg1 context.Context, arg2 string) (string, error) {
 	fake.getMutex.Lock()
 	ret, specificReturn := fake.getReturnsOnCall[len(fake.getArgsForCall)]
-	fake.getArgsForCall = append(fake.getArgsForCall, FakeProviderGetArgs{arg1})
+	fake.getArgsForCall = append(fake.getArgsForCall, FakeProviderGetArgs{arg1, arg2})
 	stub := fake.GetStub
 	fakeReturns := fake.getReturns
-	fake.recordInvocation("Get", []interface{}{arg1})
+	fake.recordInvocation("Get", []interface{}{arg1, arg2})
 	fake.getMutex.Unlock()
 	if stub != nil {
-		return stub(arg1)
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1, ret.result2
@@ -52,17 +54,17 @@ func (fake *FakeProvider) GetCallCount() int {
 	return len(fake.getArgsForCall)
 }
 
-func (fake *FakeProvider) GetCalls(stub func(string) (string, error)) {
+func (fake *FakeProvider) GetCalls(stub func(context.Context, string) (string, error)) {
 	fake.getMutex.Lock()
 	defer fake.getMutex.Unlock()
 	fake.GetStub = stub
 }
 
-func (fake *FakeProvider) GetArgsForCall(i int) string {
+func (fake *FakeProvider) GetArgsForCall(i int) (context.Context, string) {
 	fake.getMutex.RLock()
 	defer fake.getMutex.RUnlock()
 	argsForCall := fake.getArgsForCall[i]
-	return argsForCall.Arg1
+	return argsForCall.Arg1, argsForCall.Arg2
 }
 
 func (fake *FakeProvider) GetArgs() []FakeProviderGetArgs {

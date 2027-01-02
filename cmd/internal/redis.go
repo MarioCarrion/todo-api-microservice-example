@@ -11,13 +11,13 @@ import (
 )
 
 // NewRedis instantiates the Redis client using configuration defined in environment variables.
-func NewRedis(conf *envvar.Configuration) (*redis.Client, error) {
-	host, err := conf.Get("REDIS_HOST")
+func NewRedis(ctx context.Context, conf *envvar.Configuration) (*redis.Client, error) {
+	host, err := conf.Get(ctx, "REDIS_HOST")
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get REDIS_HOST")
 	}
 
-	db, err := conf.Get("REDIS_DB")
+	db, err := conf.Get(ctx, "REDIS_DB")
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get REDIS_DB")
 	}
@@ -32,7 +32,7 @@ func NewRedis(conf *envvar.Configuration) (*redis.Client, error) {
 		DB:   dbi,
 	})
 
-	if _, err := rdb.Ping(context.Background()).Result(); err != nil {
+	if _, err := rdb.Ping(ctx).Result(); err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "rdb.Ping")
 	}
 

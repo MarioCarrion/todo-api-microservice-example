@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"time"
 
 	"github.com/bradfitz/gomemcache/memcache"
@@ -9,8 +10,8 @@ import (
 	"github.com/MarioCarrion/todo-api-microservice-example/internal/envvar"
 )
 
-func NewMemcached(conf *envvar.Configuration) (*memcache.Client, error) {
-	host, err := conf.Get("MEMCACHED_HOST")
+func NewMemcached(ctx context.Context, conf *envvar.Configuration) (*memcache.Client, error) {
+	host, err := conf.Get(ctx, "MEMCACHED_HOST")
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get MEMCACHED_HOST")
 	}

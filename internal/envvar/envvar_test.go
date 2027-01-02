@@ -1,6 +1,7 @@
 package envvar_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestConfiguration_Get(t *testing.T) { //nolint: paralleltest
 
 			tt.setup(t, &provider)
 
-			actual, actualErr := envvar.New(&provider).Get(tt.input)
+			actual, actualErr := envvar.New(&provider).Get(t.Context(), tt.input)
 
 			if (actualErr != nil) != tt.output.withErr {
 				t.Fatalf("expected error %t, got %s", tt.output.withErr, actualErr)
@@ -86,7 +87,7 @@ func TestConfiguration_Get(t *testing.T) { //nolint: paralleltest
 			//- Provider Args
 
 			if provider.GetCallCount() > 0 {
-				if arg := provider.GetArgsForCall(0); arg != tt.arg {
+				if _, arg := provider.GetArgsForCall(0); arg != tt.arg {
 					t.Fatalf("expected arg %s, got %s", arg, tt.arg)
 				}
 			}
@@ -100,5 +101,23 @@ func TestLoad(t *testing.T) {
 	err := envvar.Load(filepath.Join(t.TempDir(), "missing.env"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected the error to wrap fs.ErrNotExist, got %v", err)
+	}
+}
+
+func TestConfiguration_Get_Context(t *testing.T) {
+	t.Setenv("ENVVAR_CTX_SECURE", "/secret:value")
+
+	type key struct{}
+
+	ctx := context.WithValue(t.Context(), key{}, "value")
+
+	provider := envvartesting.FakeProvider{}
+
+	if _, err := envvar.New(&provider).Get(ctx, "ENVVAR_CTX"); err != nil {
+		t.Fatalf("expected no error, got %s", err)
+	}
+
+	if got, _ := provider.GetArgsForCall(0); got != ctx {
+		t.Fatal("expected the provider to receive the caller's context")
 	}
 }

@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"context"
+
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/MarioCarrion/todo-api-microservice-example/internal"
@@ -15,11 +17,11 @@ type RabbitMQ struct {
 }
 
 // NewRabbitMQ instantiates the RabbitMQ instances using configuration defined in environment variables.
-func NewRabbitMQ(conf *envvar.Configuration) (*RabbitMQ, error) {
+func NewRabbitMQ(ctx context.Context, conf *envvar.Configuration) (*RabbitMQ, error) {
 	// XXX: Instead of using `RABBITMQ_URL` perhaps it makes sense to define
 	// concrete `RABBIT_XYZ` variables similar to what we do for PostgreSQL to
 	// clearly separate each field, like hostname, username, password, etc.
-	url, err := conf.Get("RABBITMQ_URL")
+	url, err := conf.Get(ctx, "RABBITMQ_URL")
 	if err != nil {
 		return nil, internal.WrapErrorf(err, internal.ErrorCodeUnknown, "conf.Get")
 	}
