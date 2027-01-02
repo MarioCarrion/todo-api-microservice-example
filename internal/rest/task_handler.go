@@ -15,6 +15,10 @@ import (
 
 //counterfeiter:generate -o resttesting/task_service.gen.go . TaskService
 
+// defaultSearchSize is the number of tasks a search returns when the request doesn't say, the default documented by
+// the API. An omitted size decodes to 0, the same as an explicit 0, which would return no tasks.
+const defaultSearchSize = 10
+
 // TaskService ...
 type TaskService interface {
 	By(ctx context.Context, args internal.SearchParams) (internal.SearchResults, error)
@@ -170,12 +174,17 @@ func (t *TaskHandler) SearchTask(ctx context.Context, req SearchTaskRequestObjec
 		priority = req.Body.Priority.ToDomain()
 	}
 
+	size := req.Body.Size
+	if size == 0 {
+		size = defaultSearchSize
+	}
+
 	res, err := t.svc.By(ctx, internal.SearchParams{
 		Description: req.Body.Description,
 		Priority:    priority,
 		IsDone:      req.Body.IsDone,
 		From:        req.Body.From,
-		Size:        req.Body.Size,
+		Size:        size,
 	})
 	if err != nil {
 		if errorCode(err) == internal.ErrorCodeInvalidArgument {

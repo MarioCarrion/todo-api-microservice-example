@@ -427,3 +427,39 @@ func TestTaskHandler_SearchTask(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskHandler_SearchTask_Size(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		size     int64
+		expected int64
+	}{
+		{"omitted or 0: default", 0, 10},
+		{"set", 5, 5},
+		{"negative: passed on for validation to reject", -1, -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := &resttesting.FakeTaskService{}
+
+			_, err := rest.NewTaskHandler(svc, slog.New(slog.DiscardHandler)).SearchTask(t.Context(),
+				rest.SearchTaskRequestObject{Body: &rest.SearchTaskJSONRequestBody{Description: new("x"), Size: tt.size}})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if svc.ByCallCount() != 1 {
+				t.Fatalf("expected the service to be called once, got %d", svc.ByCallCount())
+			}
+
+			if _, args := svc.ByArgsForCall(0); args.Size != tt.expected {
+				t.Fatalf("expected size %d, got %d", tt.expected, args.Size)
+			}
+		})
+	}
+}
